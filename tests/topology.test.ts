@@ -175,6 +175,50 @@ test('labels reserve room to the right of the longest branch name', () => {
   expect(layout.width).toBeGreaterThan((node?.headX ?? 0) + 150)
 })
 
+test('moves a branch out of the Remote HEAD card area', () => {
+  const layout = layoutTopology(
+    repo([branch('main', 'a'.repeat(40)), branch('feature/near-head', 'x'.repeat(40))]),
+  )
+  const nearHead = layout.branches.find((item) => item.name === 'feature/near-head')
+
+  expect(nearHead).toBeDefined()
+  expect(nearHead?.side).toBe(1)
+  expect(nearHead?.y).toBeGreaterThan(layout.spineY)
+})
+
+test('places external pull-request markers beyond the Remote HEAD card', () => {
+  const layout = layoutTopology(
+    repo([branch('main', 'a'.repeat(40))], {
+      pullRequests: [
+        {
+          number: 42,
+          title: 'Fork contribution',
+          author: 'ada',
+          avatarUrl: '',
+          head: 'outside:topic',
+          base: 'main',
+          draft: false,
+          createdAt: daysAgo(2),
+          updatedAt: daysAgo(1),
+          url: 'https://github.com/outside/project/pull/42',
+          comments: 0,
+          labels: [],
+        },
+      ],
+    }),
+  )
+  const externalPull = layout.pulls.find((pull) => pull.external)
+
+  expect(externalPull).toBeDefined()
+  expect(externalPull?.x).toBeGreaterThanOrEqual(layout.head.x + 140)
+})
+
+test('reserves right-side canvas space for the Remote HEAD card', () => {
+  const layout = layoutTopology(repo([branch('main', 'a'.repeat(40))]))
+
+  expect(layout.width).toBeGreaterThanOrEqual(layout.head.x + 140)
+})
+
 test('a snapshot for the same repository merges local facts and keeps GitHub pull requests', () => {
   const remote = repo(
     [branch('main', 'a'.repeat(40)), branch('feature/a', 'b'.repeat(40))],

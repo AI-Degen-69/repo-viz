@@ -26,6 +26,10 @@ import { counted, timeAgo, type RepoModel, type RepoPullRequest } from '../lib/r
 import {
   branchUrl,
   layoutTopology,
+  REMOTE_HEAD_CARD_HEIGHT,
+  REMOTE_HEAD_CARD_WIDTH,
+  REMOTE_HEAD_NODE_CLEARANCE,
+  REMOTE_HEAD_SPINE_GAP,
   type TopologyBranchNode,
   type TopologyCommitNode,
   type TopologyLayout,
@@ -486,9 +490,9 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
               {/* Dashed connector between the remote HEAD card and the head node. */}
               <line
                 x1={layout.head.x}
-                y1={layout.spineY - 46}
+                y1={layout.spineY - REMOTE_HEAD_SPINE_GAP}
                 x2={layout.head.x}
-                y2={layout.spineY - 12}
+                y2={layout.spineY - REMOTE_HEAD_NODE_CLEARANCE}
                 stroke="rgb(255 122 69 / 0.35)"
                 strokeDasharray="3 3"
               />
@@ -531,8 +535,14 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             {/* Remote HEAD: the latest known commit on the default branch. */}
             {showLabels ? (
             <div
-              className="absolute z-20 w-[248px] rounded-[14px] border border-brand/25 bg-surface/95 p-2.5 backdrop-blur-sm"
-              style={{ left: layout.endX - 248, top: layout.spineY - 132 }}
+              className="absolute z-20 rounded-[14px] border border-brand/25 bg-surface/95 p-2.5 backdrop-blur-sm"
+              style={{
+                left: layout.head.x,
+                top: layout.spineY - REMOTE_HEAD_SPINE_GAP,
+                width: REMOTE_HEAD_CARD_WIDTH,
+                minHeight: REMOTE_HEAD_CARD_HEIGHT,
+                transform: 'translate(-50%, -100%)',
+              }}
             >
               <p className="flex items-center gap-1 text-micro uppercase tracking-[0.16em] text-brand">
                 <MapPin className="size-2.5" />
