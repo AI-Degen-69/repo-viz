@@ -171,6 +171,33 @@ export function parseStatusLines(text: string): { path: string; status: string }
     })
 }
 
+// The page matches a snapshot to a map by fullName, so both writers have to
+// derive one identity: a remote-less clone has no GitHub owner, and a folder
+// name would make the identity depend on where the clone sits on disk.
+export type RepositoryIdentity = {
+  owner: string
+  name: string
+  fullName: string
+}
+
+export function repositoryIdentity(
+  github: { owner: string; name: string } | null,
+  folderName: string,
+): RepositoryIdentity {
+  const owner = github?.owner ?? 'local'
+  const name = github?.name ?? folderName
+  return { owner, name, fullName: `${owner}/${name}` }
+}
+
+// `git count-objects -v` reports pack and loose object size in KiB, so a clone
+// stands in for the sizeKb GitHub reports with the same sum.
+export function objectSizeKb(objectCounts: string): number {
+  const text = String(objectCounts || '')
+  const packSize = Number(text.match(/^size-pack:\s*(\d+)/m)?.[1] ?? 0)
+  const looseSize = Number(text.match(/^size:\s*(\d+)/m)?.[1] ?? 0)
+  return packSize + looseSize
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 

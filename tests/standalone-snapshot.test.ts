@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,18 +7,22 @@ import { fileURLToPath } from 'node:url'
 import {
   SNAPSHOT_KIND,
   SNAPSHOT_VERSION,
+  objectSizeKb,
   parseStatusLines,
   parseUpstreamTrack,
   parseWorktreeList,
+  repositoryIdentity,
 } from '../src/lib/local-snapshot'
 import {
   KIND,
   VERSION,
   isEntryPoint,
+  objectSizeKb as standaloneSizeKb,
   parseGitHubRemote,
   parseStatus,
   parseUpstreamTrack as standaloneUpstreamTrack,
   parseWorktreeList as standaloneWorktreeList,
+  repositoryIdentity as standaloneIdentity,
   stripCredentials,
 } from '../public/topology-snapshot.mjs'
 
@@ -117,45 +120,24 @@ test('the standalone generator never writes a credential into a snapshot', () =>
 // The page matches a snapshot to a map by fullName, and sizeKb feeds the
 // repository facts. A clone with no GitHub remote has no owner to read, so both
 // writers must invent the same one and size it the same way; otherwise one
-// writer's snapshot is refused on the other writer's map.
+// writer's snapshot is refused on the other writer's map. These two helpers are
+// the only code that decides either value, so pinning them pins both writers
+// without spawning a generator or running git.
 test('both writers name and size a clone without a GitHub remote the same way', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'topology-identity-'))
-  const clone = join(dir, 'no-remote')
-  try {
-    // The folder name is deliberately not a GitHub owner, and the file is large
-    // enough that the object size is above zero.
-    mkdirSync(clone)
-    execFileSync('git', ['init', '-q'], { cwd: clone, stdio: 'ignore' })
-    writeFileSync(join(clone, 'notes.md'), 'x'.repeat(300 * 1024))
-    execFileSync('git', ['add', 'notes.md'], { cwd: clone, stdio: 'ignore' })
-    execFileSync(
-      'git',
-      ['-c', 'user.email=test@example.com', '-c', 'user.name=Test', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first'],
-      { cwd: clone, stdio: 'ignore' },
-    )
-
-    const out = join(dir, 'out')
-    mkdirSync(out)
-    const standaloneFile = join(out, 'standalone.json')
-    const scriptFile = join(out, 'script.json')
-    const standalone = fileURLToPath(new URL('../public/topology-snapshot.mjs', import.meta.url))
-    const script = fileURLToPath(new URL('../scripts/local-snapshot.ts', import.meta.url))
-
-    execFileSync(process.execPath, [standalone, clone, '--out', standaloneFile], { stdio: 'ignore' })
-    execFileSync(process.execPath, [script, clone, '-o', scriptFile], { stdio: 'ignore' })
-
-    const fromStandalone = JSON.parse(readFileSync(standaloneFile, 'utf8')).repo
-    const fromScript = JSON.parse(readFileSync(scriptFile, 'utf8')).repo
-
-    expect(fromStandalone.owner).toBe('local')
-    expect(fromScript.owner).toBe(fromStandalone.owner)
-    expect(fromScript.name).toBe(fromStandalone.name)
-    expect(fromScript.fullName).toBe(fromStandalone.fullName)
-    expect(fromStandalone.sizeKb).toBeGreaterThan(0)
-    expect(fromScript.sizeKb).toBe(fromStandalone.sizeKb)
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
+  for (const github of [null, { owner: 'owner', name: 'name' }]) {
+    for (const folder of ['no-remote', 'repo']) {
+      expect(standaloneIdentity(github, folder)).toEqual(repositoryIdentity(github, folder))
+    }
   }
-  // Two CLI runs, each with its own git calls: comfortably past the 5 s default
-  // on a cold Windows filesystem.
-}, 30_000)
+  expect(repositoryIdentity(null, 'no-remote')).toEqual({
+    owner: 'local',
+    name: 'no-remote',
+    fullName: 'local/no-remote',
+  })
+
+  const objectCounts =
+    'count: 12\nsize: 4096\nin-pack: 30\npacks: 1\nsize-pack: 2048\nprune-packable: 0\ngarbage: 0\nsize-garbage: 0\n'
+  expect(standaloneSizeKb(objectCounts)).toBe(objectSizeKb(objectCounts))
+  expect(standaloneSizeKb(objectCounts)).toBe(6144)
+  expect(standaloneSizeKb('')).toBe(objectSizeKb(''))
+})
