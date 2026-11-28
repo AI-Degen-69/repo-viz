@@ -8,7 +8,14 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
-import { parseStatusLines, parseUpstreamTrack, parseWorktreeList, snapshotFile } from '../src/lib/local-snapshot'
+import {
+  objectSizeKb,
+  parseStatusLines,
+  parseUpstreamTrack,
+  parseWorktreeList,
+  repositoryIdentity,
+  snapshotFile,
+} from '../src/lib/local-snapshot'
 import type { RepoBranch, RepoCommit, RepoModel, RepoWorktree } from '../src/lib/repo'
 
 const MAX_DIRTY_FILES = 200
@@ -115,12 +122,11 @@ function parseGitHubRemote(url: string | null): { owner: string; name: string } 
 function snapshot(repoPath: string): RepoModel {
   const origin = git(repoPath, ['config', '--get', 'remote.origin.url'])
   const github = parseGitHubRemote(origin)
-  // Identity must not depend on where the clone sits on disk: a folder name is
-  // not a GitHub owner. `local` is what the standalone generator writes, so a
-  // remote-less clone gets the same fullName from both writers and one
-  // writer's snapshot is accepted on the other writer's map.
-  const owner = github?.owner ?? 'local'
-  const name = github?.name ?? basename(repoPath)
+  // Identity must not depend on where the clone sits on disk: `local` is what
+  // the standalone generator writes too, so a remote-less clone gets the same
+  // fullName from both writers and one writer's snapshot is accepted on the
+  // other writer's map.
+  const { owner, name, fullName } = repositoryIdentity(github, basename(repoPath))
   const htmlUrl = github ? `https://github.com/${github.owner}/${github.name}` : ''
 
   const worktreeList = parseWorktreeList(git(repoPath, ['worktree', 'list', '--porcelain']) ?? '')
@@ -237,8 +243,6 @@ function snapshot(repoPath: string): RepoModel {
   const pushedAt = newestBranchDate || rootDate || null
 
   const objectCounts = git(repoPath, ['count-objects', '-v']) ?? ''
-  const packSize = Number(objectCounts.match(/^size-pack:\s*(\d+)/m)?.[1] ?? 0)
-  const looseSize = Number(objectCounts.match(/^size:\s*(\d+)/m)?.[1] ?? 0)
 
   const remotes = (git(repoPath, ['remote']) ?? '')
     .split('\n')
@@ -250,7 +254,7 @@ function snapshot(repoPath: string): RepoModel {
   return {
     owner,
     name,
-    fullName: `${owner}/${name}`,
+    fullName,
     description: null,
     htmlUrl,
     homepage: null,
@@ -265,7 +269,7 @@ function snapshot(repoPath: string): RepoModel {
     defaultBranch,
     createdAt: rootDate ?? pushedAt ?? new Date().toISOString(),
     pushedAt,
-    sizeKb: packSize + looseSize,
+    sizeKb: objectSizeKb(objectCounts),
     archived: false,
     fork: remotes.includes('upstream'),
     isPrivate: false,

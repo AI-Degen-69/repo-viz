@@ -199,14 +199,32 @@ export function parseStatus(text) {
 }
 
 // ---------------------------------------------------------------------------
+// identity and size
+//
+// Copies as well: these decide the values the page matches a snapshot on, so
+// tests/standalone-snapshot.test.ts pins them to src/lib/local-snapshot.ts.
+
+export function repositoryIdentity(github, folderName) {
+  const owner = github?.owner ?? 'local'
+  const name = github?.name ?? folderName
+  return { owner, name, fullName: `${owner}/${name}` }
+}
+
+export function objectSizeKb(objectCounts) {
+  const text = String(objectCounts || '')
+  const packSize = Number(text.match(/^size-pack:\s*(\d+)/m)?.[1] ?? 0)
+  const looseSize = Number(text.match(/^size:\s*(\d+)/m)?.[1] ?? 0)
+  return packSize + looseSize
+}
+
+// ---------------------------------------------------------------------------
 // snapshot
 
 function snapshot(repoPath, options) {
   const redact = options.redact
   const origin = git(repoPath, ['config', '--get', 'remote.origin.url'])
   const github = parseGitHubRemote(origin)
-  const owner = github?.owner ?? 'local'
-  const name = github?.name ?? basename(repoPath)
+  const { owner, name, fullName } = repositoryIdentity(github, basename(repoPath))
   const htmlUrl = github ? `https://github.com/${github.owner}/${github.name}` : ''
 
   const worktreeList = parseWorktreeList(git(repoPath, ['worktree', 'list', '--porcelain']) ?? '')
@@ -330,16 +348,14 @@ function snapshot(repoPath, options) {
   const upstream = git(repoPath, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
 
   // GitHub reports a repository size in KB. A clone has no such API, so the
-  // packed plus loose object size stands in, read from git metadata only. The
-  // bun scanner sums the same two fields, and a parity test keeps them equal.
+  // pack and loose object size stands in, read from git metadata only; the bun
+  // scanner uses the same helper and a parity test pins them equal.
   const objectCounts = git(repoPath, ['count-objects', '-v']) ?? ''
-  const packSize = Number(objectCounts.match(/^size-pack:\s*(\d+)/m)?.[1] ?? 0)
-  const looseSize = Number(objectCounts.match(/^size:\s*(\d+)/m)?.[1] ?? 0)
 
   const repo = {
     owner,
     name,
-    fullName: `${owner}/${name}`,
+    fullName,
     description: null,
     htmlUrl,
     homepage: null,
@@ -354,7 +370,7 @@ function snapshot(repoPath, options) {
     defaultBranch,
     createdAt: rootDate ?? newestBranchDate ?? new Date().toISOString(),
     pushedAt: newestBranchDate || rootDate || null,
-    sizeKb: packSize + looseSize,
+    sizeKb: objectSizeKb(objectCounts),
     archived: false,
     fork: remotes.includes('upstream'),
     isPrivate: false,
