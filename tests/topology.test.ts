@@ -427,6 +427,7 @@ test('renders a branch checkout inline and keeps default and detached checkout m
   const branchColor = getBranchColor(branchName, 'main')
   const defaultColor = getBranchColor('main', 'main')
 
+  expect(markup).not.toContain('You are here')
   expect(branchButton).toBeDefined()
   expect(markup).toContain(`stroke="${branchColor}"`)
   expect(branchButton).toContain(`color:${branchColor}`)

@@ -326,13 +326,6 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   const localOnly = Boolean(repo.local) && !live
   const sourceLabel = localOnly ? 'Local snapshot' : live ? 'Live from GitHub' : 'Sample data'
   const identity = repo.local?.root ?? `github.com/${repo.fullName}`
-  const hereLabel = selectedBranch
-    ? selectedBranch.name
-    : selectedPullNode
-      ? `PR #${selectedPullNode.number}`
-      : selectedCommit
-        ? `commit ${selectedCommit.short}`
-        : `${layout.defaultBranch} HEAD`
 
   return (
     <section id="topology" className="relative mt-4 scroll-mt-20">
@@ -358,11 +351,9 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             {counted(layout.counts.pulls, repo.truncated?.pullRequests, 'open PR', 'open PRs')}
             {layout.hiddenBranches > 0 ? ` · ${layout.branches.length} drawn` : ''}
           </span>
-          <span className="ml-auto flex items-center gap-1.5 text-label text-faint">
-            <MapPin className="size-3 text-brand" />
-            You are here: <span className="text-dim">{hereLabel}</span>
-            {live && fetchedAt ? <span className="hidden text-faint sm:inline">· read {timeAgo(fetchedAt)}</span> : null}
-          </span>
+          {live && fetchedAt ? (
+            <span className="ml-auto hidden text-label text-faint sm:inline">· read {timeAgo(fetchedAt)}</span>
+          ) : null}
         </div>
 
         <div
@@ -585,7 +576,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 commit={commit}
                 showLabel={showLabels}
                 selected={selection?.kind === 'commit' && selection.sha === commit.sha}
-                onSelect={() => setSelection({ kind: 'commit', sha: commit.sha })}
+                onSelect={() => select({ kind: 'commit', sha: commit.sha })}
                 hoverProps={hovering(commit.id)}
               />
             ))}
@@ -633,30 +624,6 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 />
               )
             })}
-
-            <HereMarker
-              x={
-                selectedBranch
-                  ? selectedBranch.headX
-                  : selectedPullNode
-                    ? selectedPullNode.x
-                    : selectedCommit
-                      ? selectedCommit.x
-                      : layout.head.x
-              }
-              y={
-                selectedBranch
-                  ? selectedBranch.y
-                  : selectedPullNode
-                    ? selectedPullNode.y
-                    : selectedCommit
-                      ? selectedCommit.y
-                      : layout.head.y
-              }
-              side={selectedBranch ? selectedBranch.side : 0}
-              label={hereLabel}
-              showLabel={showLabels}
-            />
 
             {!layout.historyKnown ? (
               <div
@@ -776,8 +743,8 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
           </span>
           <span className="hidden sm:inline">
             {repo.local
-              ? 'Remote HEAD, viewing position and LOCAL CHECKOUT are three different things.'
-              : 'YOU ARE HERE marks what you are viewing, not your local checkout.'}
+              ? 'Remote HEAD, selected position and LOCAL CHECKOUT are three different things.'
+              : 'Selection shows what you are viewing, not your local checkout.'}
           </span>
           <span className="ml-auto flex items-center gap-1">
             <Lock className="size-2.5" /> Read-only
@@ -1027,44 +994,6 @@ function CheckoutMarker({
           {checkout.dirty > 0 ? ` · ${checkout.dirty} file${checkout.dirty === 1 ? '' : 's'}` : ''}
           {checkout.worktrees > 1 ? ` · ${checkout.worktrees} worktrees` : ''}
         </span>
-      </span>
-    </div>
-  )
-}
-
-function HereMarker({
-  x,
-  y,
-  side,
-  label,
-  showLabel,
-}: {
-  x: number
-  y: number
-  side: -1 | 0 | 1
-  label: string
-  showLabel: boolean
-}) {
-  return (
-    <div
-      className="absolute z-30"
-      style={{
-        left: x,
-        // Grow away from the spine on a branch, so the marker never covers the
-        // pull-request chips that sit on the spine side of the branch.
-        top: side === -1 ? y - 30 : side === 1 ? y + 30 : y + 46,
-        transform: side === -1 ? 'translate(-50%,-100%)' : 'translate(-50%,0)',
-      }}
-      title="You are viewing this position. It is not your local checkout."
-    >
-      <span className="flex flex-col items-center">
-        <span className="flex items-center gap-1 rounded-full border border-brand/40 bg-brand/15 px-2 py-0.5 text-micro font-semibold uppercase tracking-[0.14em] text-brand">
-          <MapPin className="size-2.5" />
-          You are here
-        </span>
-        {showLabel ? (
-          <span className="mt-0.5 max-w-[170px] truncate font-mono text-micro text-faint">{label}</span>
-        ) : null}
       </span>
     </div>
   )
