@@ -66,6 +66,15 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   const [expanded, setExpanded] = useState(false)
   const layout = useMemo(() => layoutTopology(repo, { expanded }), [repo, expanded])
   const pullsByNumber = useMemo(() => new Map(layout.pulls.map((pull) => [pull.number, pull])), [layout])
+  const checkoutsByBranch = useMemo(() => {
+    const byBranch = new Map<string, TopologyCheckout>()
+    for (const checkout of layout.checkouts) {
+      if (checkout.branch !== null && checkout.side !== 0) {
+        byBranch.set(checkout.branch, checkout)
+      }
+    }
+    return byBranch
+  }, [layout])
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<View>({ x: 0, y: 0, k: 1 })
@@ -585,6 +594,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
               <BranchNode
                 key={branch.id}
                 branch={branch}
+                checkout={checkoutsByBranch.get(branch.name)}
                 showLabel={showLabels}
                 selected={highlightedBranch === branch.name}
                 muted={Boolean(highlightedBranch) && highlightedBranch !== branch.name}
@@ -593,9 +603,11 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
               />
             ))}
 
-            {layout.checkouts.map((checkout) => (
-              <CheckoutMarker key={checkout.id} checkout={checkout} showLabel={showLabels} />
-            ))}
+            {layout.checkouts
+              .filter((checkout) => checkout.side === 0)
+              .map((checkout) => (
+                <CheckoutMarker key={checkout.id} checkout={checkout} showLabel={showLabels} />
+              ))}
 
             {layout.pulls.map((pull) => {
               const branchNode = pull.branch
@@ -823,6 +835,7 @@ function CommitNode({
 
 function BranchNode({
   branch,
+  checkout,
   showLabel,
   selected,
   muted,
@@ -830,6 +843,7 @@ function BranchNode({
   hoverProps,
 }: {
   branch: TopologyBranchNode
+  checkout: TopologyCheckout | undefined
   showLabel: boolean
   selected: boolean
   muted: boolean
@@ -842,7 +856,7 @@ function BranchNode({
       data-node
       {...hoverProps}
       onClick={onSelect}
-      aria-label={`Branch ${branch.name}`}
+      aria-label={`Branch ${branch.name}${checkout ? ', Local checkout' : ''}`}
       title={`${branch.name}\n${branch.exact ? 'Fork point: exact' : 'Fork point: approximate'}`}
       className={cn(
         'absolute z-20 flex -translate-y-1/2 items-center gap-2 text-left transition-opacity',
@@ -861,16 +875,24 @@ function BranchNode({
               : 'border-brand-2 bg-brand-2/35',
         )}
       />
-      <span className={cn('min-w-0', !showLabel && 'hidden')}>
-        <span
-          className={cn(
-            'block max-w-[252px] truncate font-mono text-label leading-tight',
-            selected ? 'text-brand' : branch.stale ? 'text-faint' : 'text-fg/90',
-          )}
-        >
-          {branch.name}
+      <span className={cn('block min-w-0 max-w-[268px]', !showLabel && 'hidden')}>
+        <span className="flex flex-wrap items-center gap-1">
+          <span
+            className={cn(
+              'max-w-[252px] truncate font-mono text-label leading-tight',
+              selected ? 'text-brand' : branch.stale ? 'text-faint' : 'text-fg/90',
+            )}
+          >
+            {branch.name}
+          </span>
+          {checkout ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-[#8ee0c4]/45 bg-[#8ee0c4]/10 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-[0.12em] text-[#8ee0c4]">
+              <FolderGit2 className="size-2.5" />
+              Local checkout
+            </span>
+          ) : null}
         </span>
-        <span className="mt-0.5 flex items-center gap-1 text-micro leading-tight text-faint">
+        <span className="mt-0.5 flex max-w-[268px] flex-wrap items-center gap-1 text-micro leading-tight text-faint">
           <span className="font-mono">{branch.short}</span>
           {branch.protected ? <Lock className="size-2.5" aria-label="protected" /> : null}
           {branch.state === 'idle' ? <span>· no open PR</span> : null}
@@ -881,6 +903,14 @@ function BranchNode({
           ) : null}
           {branch.local && !branch.upstream ? <span className="text-faint/70">· local only</span> : null}
           {!branch.exact ? <span className="text-faint/70">· approx</span> : null}
+          {checkout && checkout.dirty > 0 ? (
+            <span className="text-[#8ee0c4]">
+              · {checkout.dirty} file{checkout.dirty === 1 ? '' : 's'}
+            </span>
+          ) : null}
+          {checkout && checkout.worktrees > 1 ? (
+            <span className="text-[#8ee0c4]">· {checkout.worktrees} worktrees</span>
+          ) : null}
         </span>
         <span className="sr-only">
           {branch.prNumbers.length > 0

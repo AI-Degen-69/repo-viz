@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 
+import { TopologyCanvas } from '../src/components/topology-canvas'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
 import { layoutTopology } from '../src/lib/topology'
 import type { RepoBranch, RepoModel } from '../src/lib/repo'
@@ -363,4 +366,71 @@ test('local checkout markers appear only when a snapshot is attached', () => {
   const layout = layoutTopology(local)
   expect(layout.checkouts).toHaveLength(1)
   expect(layout.checkouts[0]?.branch).toBe('main')
+})
+
+test('renders a branch checkout inline and keeps default and detached checkout markers', () => {
+  const branchName = 'feature/inline-checkout'
+  const worktree = (
+    path: string,
+    branchName: string | null,
+    head: string,
+    dirty = 0,
+    ahead = 0,
+  ) => ({
+    path,
+    branch: branchName,
+    head,
+    detached: branchName === null,
+    bare: false,
+    locked: null,
+    prunable: false,
+    dirty,
+    files: dirty > 0 ? [{ path: 'src/file.ts', status: 'M' }] : [],
+    ahead,
+    behind: 0,
+    lastCommit: daysAgo(1),
+  })
+  const localRepo = repo(
+    [
+      branch('main', 'a'.repeat(40), { upstream: 'origin/main' }),
+      branch(branchName, 'b'.repeat(40), {
+        upstream: `origin/${branchName}`,
+        ahead: 2,
+      }),
+    ],
+    {
+      local: {
+        scannedAt: NOW,
+        root: '/work/atlas',
+        upstream: 'origin/main',
+        stashes: 0,
+        dirtyFiles: [],
+        worktrees: [
+          worktree('/work/atlas', 'main', 'a'.repeat(40)),
+          worktree('/work/atlas-feature-a', branchName, 'b'.repeat(40), 1, 2),
+          worktree('/work/atlas-feature-b', branchName, 'c'.repeat(40), 0, 1),
+          worktree('/work/atlas-detached', null, 'd'.repeat(40)),
+        ],
+      },
+    },
+  )
+
+  const markup = renderToStaticMarkup(
+    createElement(TopologyCanvas, { repo: localRepo, live: true, fetchedAt: NOW }),
+  )
+  const branchButton = markup.match(
+    /<button\b(?=[^>]*aria-label="Branch feature\/inline-checkout[^"]*")[^>]*>[\s\S]*?<\/button>/,
+  )?.[0]
+  const visibleBranchText = branchButton?.replace(/<[^>]*>/g, ' ') ?? ''
+  const visibleText = markup.replace(/<[^>]*>/g, ' ')
+
+  expect(branchButton).toBeDefined()
+  expect(branchButton).toContain('aria-label="Branch feature/inline-checkout, Local checkout"')
+  expect(branchButton).toContain('Local checkout')
+  expect(branchButton).toContain('1 file')
+  expect(branchButton).toContain('2 worktrees')
+  expect(branchButton).toContain('2 unpushed')
+  expect(visibleBranchText.match(/feature\/inline-checkout/g)).toHaveLength(1)
+  expect(markup).toContain('detached HEAD')
+  expect(visibleText.match(/Local checkout/g)).toHaveLength(3)
 })
