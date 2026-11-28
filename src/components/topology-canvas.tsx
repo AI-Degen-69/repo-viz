@@ -589,6 +589,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 checkout={checkoutsByBranch.get(branch.name)}
                 showLabel={showLabels}
                 selected={highlightedBranch === branch.name}
+                pulseSelected={selection?.kind === 'branch' && selection.name === branch.name}
                 muted={Boolean(highlightedBranch) && highlightedBranch !== branch.name}
                 onSelect={() => select({ kind: 'branch', name: branch.name })}
                 hoverProps={hovering(branch.id)}
@@ -782,12 +783,14 @@ function CommitNode({
         <span
           className={cn(
             'round block rounded-full transition-transform',
+            selected && 'selection-halo',
             commit.isHead
               ? 'size-[11px] border-2 border-brand bg-brand/60 shadow-[0_0_0_5px_rgb(255_122_69/0.14)]'
               : selected
                 ? 'size-[9px] border-2 border-brand-2 bg-brand-2/60'
                 : 'size-[7px] border border-line-strong bg-[#0a0807] hover:border-brand-2 hover:bg-brand-2/40',
           )}
+          style={{ color: commit.isHead ? 'var(--color-brand)' : 'var(--color-brand-2)' }}
         />
       </button>
       {showLabel ? (
@@ -812,6 +815,7 @@ function BranchNode({
   checkout,
   showLabel,
   selected,
+  pulseSelected,
   muted,
   onSelect,
   hoverProps,
@@ -821,6 +825,7 @@ function BranchNode({
   checkout: TopologyCheckout | undefined
   showLabel: boolean
   selected: boolean
+  pulseSelected: boolean
   muted: boolean
   onSelect: () => void
   hoverProps: HoverProps
@@ -842,6 +847,7 @@ function BranchNode({
       <span
         className={cn(
           'round -ml-1.5 size-[13px] shrink-0 rounded-full border-2 transition-shadow',
+          pulseSelected && 'selection-halo',
           selected && 'shadow-[0_0_0_6px_rgb(255_122_69/0.16)]',
           branch.state === 'idle'
             ? 'bg-[#0a0807]'
@@ -849,7 +855,7 @@ function BranchNode({
               ? 'border-dashed bg-brand-2/20'
               : 'bg-brand-2/35',
         )}
-        style={{ borderColor: color }}
+        style={{ borderColor: color, color }}
       />
       <span className={cn('block min-w-0 max-w-[268px]', !showLabel && 'hidden')}>
         <span className="flex flex-wrap items-center gap-1">
@@ -929,6 +935,7 @@ function PullMarker({
       aria-label={`Pull request ${pull.number}: ${pull.pr.title}`}
       className={cn(
         'absolute z-20 flex -translate-y-1/2 items-center gap-1 rounded-full border px-1.5 py-[2px] font-mono text-caption backdrop-blur-sm transition-all',
+        selected && 'selection-halo',
         muted ? 'opacity-40' : 'opacity-100',
         selected
           ? 'border-brand-2 bg-brand-2/25 text-brand-2 shadow-[0_0_0_4px_rgb(255_181_71/0.12)]'

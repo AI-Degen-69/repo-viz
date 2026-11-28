@@ -195,6 +195,21 @@
   }
 }
 
+@keyframes selection-halo {
+  from {
+    box-shadow: 0 0 0 0 currentColor;
+  }
+  to {
+    box-shadow: 0 0 0 9px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .selection-halo {
+    animation: selection-halo 620ms ease-out;
+  }
+}
+
 /*
   The depth edge, as in the Freebuff desktop app: no painted border, an inset
   1px edge and a 2px highlight along the top so the surface reads as lit from
