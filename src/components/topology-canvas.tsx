@@ -21,6 +21,7 @@ import {
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { getBranchColor } from '@/lib/branch-color'
 import { cn } from '@/lib/utils'
 import { counted, timeAgo, type RepoModel, type RepoPullRequest } from '../lib/repo'
 import {
@@ -465,9 +466,8 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                     key={edge.id}
                     d={edge.d}
                     fill="none"
-                    stroke={
-                      active ? 'rgb(255 122 69 / 0.9)' : muted ? 'rgb(255 236 224 / 0.05)' : 'rgb(255 236 224 / 0.17)'
-                    }
+                    stroke={getBranchColor(edge.branch, layout.defaultBranch)}
+                    opacity={active ? 0.9 : muted ? 0.14 : 0.4}
                     strokeWidth={active ? 2 : 1}
                     strokeDasharray={edge.dashed ? '3 7' : undefined}
                     strokeLinecap="round"
@@ -594,6 +594,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
               <BranchNode
                 key={branch.id}
                 branch={branch}
+                color={getBranchColor(branch.name, layout.defaultBranch)}
                 checkout={checkoutsByBranch.get(branch.name)}
                 showLabel={showLabels}
                 selected={highlightedBranch === branch.name}
@@ -606,7 +607,12 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             {layout.checkouts
               .filter((checkout) => checkout.side === 0)
               .map((checkout) => (
-                <CheckoutMarker key={checkout.id} checkout={checkout} showLabel={showLabels} />
+                <CheckoutMarker
+                  key={checkout.id}
+                  checkout={checkout}
+                  defaultBranch={layout.defaultBranch}
+                  showLabel={showLabels}
+                />
               ))}
 
             {layout.pulls.map((pull) => {
@@ -835,6 +841,7 @@ function CommitNode({
 
 function BranchNode({
   branch,
+  color,
   checkout,
   showLabel,
   selected,
@@ -843,6 +850,7 @@ function BranchNode({
   hoverProps,
 }: {
   branch: TopologyBranchNode
+  color: string
   checkout: TopologyCheckout | undefined
   showLabel: boolean
   selected: boolean
@@ -869,24 +877,29 @@ function BranchNode({
           'round -ml-1.5 size-[13px] shrink-0 rounded-full border-2 transition-shadow',
           selected && 'shadow-[0_0_0_6px_rgb(255_122_69/0.16)]',
           branch.state === 'idle'
-            ? 'border-line-strong bg-[#0a0807]'
+            ? 'bg-[#0a0807]'
             : branch.state === 'draft'
-              ? 'border-dashed border-brand-2/80 bg-brand-2/20'
-              : 'border-brand-2 bg-brand-2/35',
+              ? 'border-dashed bg-brand-2/20'
+              : 'bg-brand-2/35',
         )}
+        style={{ borderColor: color }}
       />
       <span className={cn('block min-w-0 max-w-[268px]', !showLabel && 'hidden')}>
         <span className="flex flex-wrap items-center gap-1">
           <span
             className={cn(
               'max-w-[252px] truncate font-mono text-label leading-tight',
-              selected ? 'text-brand' : branch.stale ? 'text-faint' : 'text-fg/90',
+              selected && 'font-semibold',
             )}
+            style={{ color }}
           >
             {branch.name}
           </span>
           {checkout ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-[#8ee0c4]/45 bg-[#8ee0c4]/10 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-[0.12em] text-[#8ee0c4]">
+            <span
+              className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border bg-[#8ee0c4]/10 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-[0.12em]"
+              style={{ borderColor: color, color }}
+            >
               <FolderGit2 className="size-2.5" />
               Local checkout
             </span>
@@ -974,9 +987,18 @@ function PullMarker({
 
 // A marker that only exists when a snapshot was loaded. It is deliberately a
 // different shape and colour from the remote HEAD card and YOU ARE HERE.
-function CheckoutMarker({ checkout, showLabel }: { checkout: TopologyCheckout; showLabel: boolean }) {
+function CheckoutMarker({
+  checkout,
+  defaultBranch,
+  showLabel,
+}: {
+  checkout: TopologyCheckout
+  defaultBranch: string
+  showLabel: boolean
+}) {
   if (!showLabel) return null
   const offset = checkout.side === -1 ? -34 : checkout.side === 1 ? 34 : 34
+  const color = checkout.branch === null ? null : getBranchColor(checkout.branch, defaultBranch)
   return (
     <div
       className="pointer-events-none absolute z-30"
@@ -987,10 +1009,19 @@ function CheckoutMarker({ checkout, showLabel }: { checkout: TopologyCheckout; s
       }}
     >
       <span className="flex flex-col items-center gap-0.5">
-        <span className="flex items-center gap-1 rounded-[6px] border border-[#8ee0c4]/45 bg-[#8ee0c4]/10 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-[0.12em] text-[#8ee0c4]">
+        <span
+          className={cn(
+            'flex items-center gap-1 rounded-[6px] border bg-[#8ee0c4]/10 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-[0.12em]',
+            color === null && 'border-[#8ee0c4]/45 text-[#8ee0c4]',
+          )}
+          style={color === null ? undefined : { borderColor: color, color }}
+        >
           <FolderGit2 className="size-2.5" /> Local checkout
         </span>
-        <span className="max-w-[210px] truncate font-mono text-micro text-[#8ee0c4]/80">
+        <span
+          className={cn('max-w-[210px] truncate font-mono text-micro', color === null && 'text-[#8ee0c4]/80')}
+          style={color === null ? undefined : { color }}
+        >
           {checkout.branch ?? 'detached HEAD'}
           {checkout.ahead > 0 ? ` · ${checkout.ahead} unpushed` : ''}
           {checkout.dirty > 0 ? ` · ${checkout.dirty} file${checkout.dirty === 1 ? '' : 's'}` : ''}

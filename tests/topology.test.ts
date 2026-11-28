@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import { TopologyCanvas } from '../src/components/topology-canvas'
+import { getBranchColor } from '../src/lib/branch-color'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
 import { layoutTopology } from '../src/lib/topology'
 import type { RepoBranch, RepoModel } from '../src/lib/repo'
@@ -423,8 +424,13 @@ test('renders a branch checkout inline and keeps default and detached checkout m
   )?.[0]
   const visibleBranchText = branchButton?.replace(/<[^>]*>/g, ' ') ?? ''
   const visibleText = markup.replace(/<[^>]*>/g, ' ')
+  const branchColor = getBranchColor(branchName, 'main')
+  const defaultColor = getBranchColor('main', 'main')
 
   expect(branchButton).toBeDefined()
+  expect(markup).toContain(`stroke="${branchColor}"`)
+  expect(branchButton).toContain(`color:${branchColor}`)
+  expect(markup).toContain(`color:${defaultColor}`)
   expect(branchButton).toContain('aria-label="Branch feature/inline-checkout, Local checkout"')
   expect(branchButton).toContain('Local checkout')
   expect(branchButton).toContain('1 file')
