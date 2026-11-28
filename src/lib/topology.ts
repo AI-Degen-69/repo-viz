@@ -78,6 +78,10 @@ export type TopologyEdge = {
   number?: number
 }
 
+export type TopologyBranchEdge = Omit<TopologyEdge, 'branch'> & {
+  branch: string
+}
+
 export type TopologyHead = {
   x: number
   y: number
@@ -113,7 +117,7 @@ export type TopologyLayout = {
   commits: TopologyCommitNode[]
   branches: TopologyBranchNode[]
   pulls: TopologyPullNode[]
-  branchEdges: TopologyEdge[]
+  branchEdges: TopologyBranchEdge[]
   pullEdges: TopologyEdge[]
   checkouts: TopologyCheckout[]
   historyKnown: boolean
@@ -400,7 +404,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     })
   })
 
-  const branchEdges: TopologyEdge[] = branches.map((branch) => ({
+  const branchEdges: TopologyBranchEdge[] = branches.map((branch) => ({
     id: `branch-edge:${branch.name}`,
     d: branchPath(branch.forkX, spineY, branch.y, branch.headX),
     dashed: !branch.exact,
