@@ -184,13 +184,13 @@ function assignBranchPlacements(
   visible: RepoModel['branches'],
   commitBySha: Map<string, TopologyCommitNode>,
   startX: number,
-  endX: number,
+  headX: number,
   span: number,
   laneGap: number,
 ): BranchPlacement[] {
   const laneCounts: Record<-1 | 1, number> = { [-1]: 0, [1]: 0 }
-  const cardLeft = endX - REMOTE_HEAD_CARD_WIDTH / 2
-  const cardRight = endX + REMOTE_HEAD_CARD_WIDTH / 2
+  const cardLeft = headX - REMOTE_HEAD_CARD_WIDTH / 2
+  const cardRight = headX + REMOTE_HEAD_CARD_WIDTH / 2
   const cardTop = -(REMOTE_HEAD_CARD_HEIGHT + REMOTE_HEAD_SPINE_GAP)
   const cardBottom = -REMOTE_HEAD_SPINE_GAP
 
@@ -252,6 +252,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
   }))
 
   const commitBySha = new Map(commits.map((commit) => [commit.sha, commit]))
+  const headX = (headCommit ? commitBySha.get(headCommit.sha)?.x : undefined) ?? endX
 
   // Order branches by activity first so the readable subset is the useful one.
   const activity = (branch: { pullRequests: number[] }): number => {
@@ -280,7 +281,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
 
   const plannedRowsPerSide = Math.max(Math.ceil(visible.length / 2), 1)
   const laneGap = plannedRowsPerSide > DENSE_AFTER ? LANE_DENSE : LANE_ROOMY
-  const placements = assignBranchPlacements(visible, commitBySha, startX, endX, span, laneGap)
+  const placements = assignBranchPlacements(visible, commitBySha, startX, headX, span, laneGap)
   const rowsPerSide = Math.max(0, ...placements.map((placement) => placement.lane))
   const room = rowsPerSide === 0 ? 0 : LANE_OFFSET + (rowsPerSide - 1) * laneGap
   const height = Math.max(660, room * 2 + 300)
@@ -328,7 +329,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
 
   const targetFor = (pr: RepoPullRequest): TopologyPullTarget => {
     if (pr.base === defaultBranch) {
-      return { x: endX, y: spineY, name: defaultBranch, known: true }
+      return { x: headX, y: spineY, name: defaultBranch, known: true }
     }
     const target = branchByName.get(pr.base)
     if (target) return { x: target.headX, y: target.y, name: target.name, known: true }
@@ -378,7 +379,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     .slice(0, 3)
 
   externalPulls.forEach((pr, slot) => {
-    const x = endX + REMOTE_HEAD_CARD_RIGHT_ROOM
+    const x = headX + REMOTE_HEAD_CARD_RIGHT_ROOM
     const y = spineY - 126 - slot * 34
     const target = targetFor(pr)
     pulls.push({
@@ -393,7 +394,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     })
     pullEdges.push({
       id: `pull-target:${pr.number}`,
-      d: `M ${endX} ${spineY} L ${x - 6} ${spineY} L ${x - 6} ${y}`,
+      d: `M ${headX} ${spineY} L ${x - 6} ${spineY} L ${x - 6} ${y}`,
       dashed: true,
       number: pr.number,
     })
@@ -474,7 +475,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     endX,
     defaultBranch,
     head: {
-      x: endX,
+      x: headX,
       y: spineY,
       name: defaultBranch,
       short: shortSha(headSha),

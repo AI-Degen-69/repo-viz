@@ -175,9 +175,17 @@ test('labels reserve room to the right of the longest branch name', () => {
   expect(layout.width).toBeGreaterThan((node?.headX ?? 0) + 150)
 })
 
+test('anchors Remote HEAD to the latest default-branch commit', () => {
+  const layout = layoutTopology(repo([branch('main', 'a'.repeat(20))]))
+  const headCommit = layout.commits.find((commit) => commit.isHead)
+
+  expect(headCommit).toBeDefined()
+  expect(layout.head.x).toBe(headCommit?.x)
+})
+
 test('moves a branch out of the Remote HEAD card area', () => {
   const layout = layoutTopology(
-    repo([branch('main', 'a'.repeat(40)), branch('feature/near-head', 'x'.repeat(40))]),
+    repo([branch('main', 'a'.repeat(20)), branch('feature/near-head', 'c'.repeat(40))]),
   )
   const nearHead = layout.branches.find((item) => item.name === 'feature/near-head')
 
@@ -188,7 +196,7 @@ test('moves a branch out of the Remote HEAD card area', () => {
 
 test('places external pull-request markers beyond the Remote HEAD card', () => {
   const layout = layoutTopology(
-    repo([branch('main', 'a'.repeat(40))], {
+    repo([branch('main', 'a'.repeat(20))], {
       pullRequests: [
         {
           number: 42,
@@ -210,7 +218,8 @@ test('places external pull-request markers beyond the Remote HEAD card', () => {
   const externalPull = layout.pulls.find((pull) => pull.external)
 
   expect(externalPull).toBeDefined()
-  expect(externalPull?.x).toBeGreaterThanOrEqual(layout.head.x + 140)
+  expect(externalPull?.x).toBe(layout.head.x + 140)
+  expect(externalPull?.target.x).toBe(layout.head.x)
 })
 
 test('reserves right-side canvas space for the Remote HEAD card', () => {
