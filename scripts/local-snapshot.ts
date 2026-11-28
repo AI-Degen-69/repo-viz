@@ -115,7 +115,11 @@ function parseGitHubRemote(url: string | null): { owner: string; name: string } 
 function snapshot(repoPath: string): RepoModel {
   const origin = git(repoPath, ['config', '--get', 'remote.origin.url'])
   const github = parseGitHubRemote(origin)
-  const owner = github?.owner ?? basename(dirname(repoPath))
+  // Identity must not depend on where the clone sits on disk: a folder name is
+  // not a GitHub owner. `local` is what the standalone generator writes, so a
+  // remote-less clone gets the same fullName from both writers and one
+  // writer's snapshot is accepted on the other writer's map.
+  const owner = github?.owner ?? 'local'
   const name = github?.name ?? basename(repoPath)
   const htmlUrl = github ? `https://github.com/${github.owner}/${github.name}` : ''
 

@@ -329,6 +329,13 @@ function snapshot(repoPath, options) {
   const remotes = (git(repoPath, ['remote']) ?? '').split('\n').map((remote) => remote.trim()).filter(Boolean)
   const upstream = git(repoPath, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
 
+  // GitHub reports a repository size in KB. A clone has no such API, so the
+  // packed plus loose object size stands in, read from git metadata only. The
+  // bun scanner sums the same two fields, and a parity test keeps them equal.
+  const objectCounts = git(repoPath, ['count-objects', '-v']) ?? ''
+  const packSize = Number(objectCounts.match(/^size-pack:\s*(\d+)/m)?.[1] ?? 0)
+  const looseSize = Number(objectCounts.match(/^size:\s*(\d+)/m)?.[1] ?? 0)
+
   const repo = {
     owner,
     name,
@@ -347,7 +354,7 @@ function snapshot(repoPath, options) {
     defaultBranch,
     createdAt: rootDate ?? newestBranchDate ?? new Date().toISOString(),
     pushedAt: newestBranchDate || rootDate || null,
-    sizeKb: 0,
+    sizeKb: packSize + looseSize,
     archived: false,
     fork: remotes.includes('upstream'),
     isPrivate: false,
