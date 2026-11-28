@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>המספר מבהיר כשהרשימה נעצרת</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1117;
+      --panel: #121c25;
+      --panel-2: #172530;
+      --ink: #eaf1f6;
+      --muted: #9aabb8;
+      --line: #29404d;
+      --accent: #55d6c2;
+      --accent-soft: rgba(85, 214, 194, .12);
+      --shadow: 0 20px 55px rgba(0, 0, 0, .28);
+    }
+    * { box-sizing: border-box }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, "Heebo", Arial, sans-serif;
+    }
+    main { max-width: 980px; margin: auto; padding: 38px 20px 64px }
+    a { color: inherit }
+    .meta { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: .88rem }
+    .meta a { color: var(--accent); text-underline-offset: 3px }
+    h1 { max-width: 780px; margin: 30px 0 10px; font-size: clamp(2rem, 5vw, 3.8rem); line-height: 1.12; letter-spacing: -.04em }
+    .lead { max-width: 720px; margin: 0; color: var(--muted); font-size: 1.12rem }
+    .story { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 30px }
+    .story section { border-top: 1px solid var(--line); padding-top: 12px }
+    .story h2, .runway h2 { margin: 0 0 6px; font-size: .82rem; color: var(--accent); letter-spacing: .04em }
+    .story p { margin: 0; color: var(--muted); font-size: .94rem }
+    .panel { margin-top: 28px; padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: var(--shadow) }
+    .panel h2 { margin: 0; font-size: 1.1rem }
+    .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 10px }
+    .panel-head p { margin: 0; color: var(--muted); font-size: .85rem }
+    .count { margin: 26px 0 20px; color: var(--accent); font: 700 clamp(2.4rem, 9vw, 6rem)/1.1 system-ui, sans-serif; letter-spacing: -.06em; text-align: center }
+    .controls { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap }
+    button {
+      min-height: 44px;
+      padding: 9px 16px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel-2);
+      color: var(--ink);
+      font: inherit;
+      cursor: pointer;
+    }
+    button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft) }
+    button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+    .meaning { max-width: 600px; margin: 18px auto 0; color: var(--muted); text-align: center }
+    .example { display: flex; justify-content: center; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 22px; color: var(--muted); font-size: .9rem }
+    .example strong { color: var(--ink); font-weight: 600 }
+    .runway { margin-top: 26px; padding: 20px 22px; border-right: 3px solid var(--accent); border-radius: 10px 0 0 10px; background: rgba(255,255,255,.035) }
+    .runway ol { margin: 8px 0 0; padding-right: 20px }
+    .runway li { padding: 3px 0; color: var(--muted) }
+    .runway a { color: var(--accent); text-underline-offset: 3px }
+    [dir="ltr"] { direction: ltr; unicode-bidi: isolate }
+    .note { margin: 16px 0 0; color: var(--muted); font-size: .82rem }
+    @media (max-width: 700px) {
+      main { padding: 26px 16px 44px }
+      .story { grid-template-columns: 1fr }
+      .panel { padding: 18px }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="meta">
+      <a href="https://github.com/AI-Degen-69/repo-viz/pull/9">עדכון #9 ב-GitHub</a>
+      <span>מספרים שמראים מתי הרשימה מוגבלת</span>
+    </div>
+    <h1>המספר מבהיר כשהרשימה נעצרת</h1>
+    <p class="lead">כשהמפה מגיעה לגבול הקריאה, סימן <span dir="ltr">+</span> מונע ממספר חלקי להיראות כמו סך הכול.</p>
+
+    <div class="story" aria-label="סיפור השינוי">
+      <section>
+        <h2>הבעיה</h2>
+        <p>אותו מספר הופיע בכמה מקומות, ולפעמים לא אמר אם כל הרשימה נקראה.</p>
+      </section>
+      <section>
+        <h2>מה השתנה</h2>
+        <p>כל המקומות מציגים את המספר באותה צורה, כולל הסימן כשנעצרים בגבול.</p>
+      </section>
+      <section>
+        <h2>מה מקבלים עכשיו</h2>
+        <p><span dir="ltr">500+ branches</span> פירושו: לפחות 500 סניפים נמצאו, וייתכן שיש עוד.</p>
+      </section>
+    </div>
+
+    <section class="panel" aria-labelledby="visual-title">
+      <div class="panel-head">
+        <h2 id="visual-title">איך הסימן משנה את הקריאה</h2>
+        <p>בחרו את המספר שיופיע.</p>
+      </div>
+      <div class="count" id="count" aria-live="polite" dir="ltr">500+ branches</div>
+      <div class="controls" role="group" aria-label="בחירת ספירת סניפים">
+        <button type="button" aria-pressed="false" data-count="3 branches">3 branches</button>
+        <button type="button" aria-pressed="true" data-count="500+ branches">500+ branches</button>
+      </div>
+      <p class="meaning" id="meaning">הרשימה הגיעה לגבול הקריאה; המספר הוא רצפה, לא סך מדויק.</p>
+      <div class="example">
+        <span>אותו כלל חל גם על</span>
+        <strong dir="ltr">open PRs</strong>
+      </div>
+    </section>
+
+    <section class="runway" aria-labelledby="runway-title">
+      <h2 id="runway-title">לבדוק באפליקציה עצמה</h2>
+      <ol>
+        <li>פתחו את <a href="http://127.0.0.1:5173/">Topology</a> כשהוא פועל.</li>
+        <li>הזינו קישור למאגר ציבורי שיש בו יותר מ-500 סניפים ולחצו <span dir="ltr">Map repository</span>.</li>
+        <li>בראש המפה חפשו <span dir="ltr">500+ branches</span>; ודאו שאותו סימן מופיע גם בתיאור המפה.</li>
+        <li>במאגר קטן יותר, ודאו שהמספר מוצג בלי <span dir="ltr">+</span>.</li>
+      </ol>
+      <p class="note">אם המאגר מכיל מעל 500 בקשות פתוחות, גם <span dir="ltr">open PRs</span> מציג <span dir="ltr">+</span>.</p>
+    </section>
+  </main>
+  <script>
+    const buttons = [...document.querySelectorAll('[data-count]')]
+    const count = document.getElementById('count')
+    const meaning = document.getElementById('meaning')
+    buttons.forEach((button) => {
+      button.addEventListener('click', () => {
+        buttons.forEach((item) => item.setAttribute('aria-pressed', String(item === button)))
+        count.textContent = button.dataset.count
+        meaning.textContent = button.dataset.count.includes('+')
+          ? 'הרשימה הגיעה לגבול הקריאה; המספר הוא רצפה, לא סך מדויק.'
+          : 'זו ספירה מלאה של הסניפים שנקראו.'
+      })
+    })
+  </script>
+</body>
+</html>
