@@ -1,7 +1,7 @@
 function hashBranchName(name: string): number {
   let hash = 2166136261
-  for (const character of name) {
-    hash ^= character.charCodeAt(0)
+  for (let index = 0; index < name.length; index += 1) {
+    hash ^= name.charCodeAt(index)
     hash = Math.imul(hash, 16777619)
   }
   return hash >>> 0

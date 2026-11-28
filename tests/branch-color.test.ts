@@ -15,3 +15,7 @@ test('assigns stable, distinct colors to different branch names', () => {
   expect(colors.every((color) => color.startsWith('hsl('))).toBe(true)
   expect(colors).not.toContain(getBranchColor('main', 'main'))
 })
+
+test('distinguishes branch names with different non-BMP characters', () => {
+  expect(getBranchColor('feature/😀', 'main')).not.toBe(getBranchColor('feature/😁', 'main'))
+})
