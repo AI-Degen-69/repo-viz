@@ -60,6 +60,11 @@ const MOTION_STORAGE_KEY = 'repo-viz:topology-motion'
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 
+function branchFocusX(branch: TopologyBranchNode): number {
+  const originX = branch.forkX ?? branch.unknownOriginX ?? branch.headX
+  return (originX + branch.headX) / 2
+}
+
 type MotionPreference = { enabled: boolean; storageWarning: boolean }
 
 function readMotionPreference(): MotionPreference {
@@ -85,6 +90,14 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   // that carry activity and offers the rest on request.
   const [expanded, setExpanded] = useState(false)
   const layout = useMemo(() => layoutTopology(repo, { expanded }), [repo, expanded])
+  const unknownBranches = useMemo(
+    () =>
+      layout.branches.filter(
+        (branch): branch is TopologyBranchNode & { unknownOriginX: number } =>
+          !branch.exact && branch.unknownOriginX !== null,
+      ),
+    [layout.branches],
+  )
   const pullsByNumber = useMemo(() => new Map(layout.pulls.map((pull) => [pull.number, pull])), [layout])
   const checkoutsByBranch = useMemo(() => {
     const byBranch = new Map<string, TopologyCheckout>()
@@ -171,10 +184,8 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
     [applyView, layout.height, layout.width, size.height, size.width],
   )
 
-  // The opening position. When the topology is taller than the viewport (a
-  // repository with dozens of branches), the whole thing would shrink to an
-  // unreadable smudge, so the timeline is framed at a readable zoom instead and
-  // the rest of the map is a pan away.
+  // Center the timeline on tall maps. Unknown-origin maps can reduce zoom to
+  // keep their separate gutter inside the opening horizontal frame.
   const resetView = useCallback(
     (animate = true) => {
       if (!size.width || !size.height) return
@@ -190,7 +201,8 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
         )
         return
       }
-      const k = Math.max(0.42, clampZoom(Math.min(fitWidth, 0.92)))
+      const minOverviewZoom = layout.counts.approximate > 0 ? MIN_ZOOM : 0.42
+      const k = Math.max(minOverviewZoom, clampZoom(Math.min(fitWidth, 0.92)))
       applyView(
         {
           k,
@@ -300,7 +312,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
       if (!next) return
       if (next.kind === 'branch') {
         const node = layout.branches.find((branch) => branch.name === next.name)
-        if (node) centerOn((node.forkX + node.headX) / 2, node.y, Math.max(viewRef.current.k, 0.9))
+        if (node) centerOn(branchFocusX(node), node.y, Math.max(viewRef.current.k, 0.9))
       } else if (next.kind === 'pull') {
         const node = pullsByNumber.get(next.number)
         if (node) centerOn(node.x - 40, node.y, Math.max(viewRef.current.k, 0.9))
@@ -710,13 +722,19 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             </div>
             ) : null}
 
-            {layout.counts.approximate > 0 ? (
-              <div
-                className="pointer-events-none absolute z-10 max-w-[220px] text-micro leading-relaxed text-faint"
-                style={{ left: layout.startX, top: layout.spineY + 30 }}
-              >
-                dashed forks = merge-base not fetched
-              </div>
+            {unknownBranches.length > 0 ? (
+              unknownBranches.map((branch) => (
+                <span
+                  key={`unknown-origin:${branch.name}`}
+                  data-unknown-origin={branch.name}
+                  role="img"
+                  aria-label={`Fork point unknown for ${branch.name}`}
+                  className="pointer-events-none absolute z-20 grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line-strong bg-surface text-micro font-semibold text-faint"
+                  style={{ left: branch.unknownOriginX, top: branch.y }}
+                >
+                  ?
+                </span>
+              ))
             ) : null}
 
             {layout.commits.map((commit) => (
@@ -808,6 +826,15 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             <span>Click a branch to focus</span>
           </div>
 
+          {unknownBranches.length > 0 ? (
+            <div
+              data-unknown-origin-label
+              className="pointer-events-none absolute right-3 top-12 z-30 rounded-full border border-line bg-bg/85 px-2.5 py-1 text-label font-medium text-dim backdrop-blur"
+            >
+              Fork point unknown
+            </div>
+          ) : null}
+
           {selection ? (
             <div data-controls className="absolute left-1/2 top-3 z-30 -translate-x-1/2">
               <button
@@ -846,7 +873,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             <Legend tone="pr">Open PR</Legend>
             <Legend tone="draft">Draft PR</Legend>
             <Legend tone="protected">Protected</Legend>
-            <Legend tone="approx">Approximate fork</Legend>
+            <Legend tone="approx">Unknown fork point</Legend>
             <Legend tone="idle">No open PR</Legend>
             {localOnly ? <Legend tone="checkout">Local checkout</Legend> : null}
           </div>
@@ -928,7 +955,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-4 py-2 text-caption text-faint">
           <span>
             {layout.counts.approximate > 0
-              ? `${layout.counts.approximate} of ${layout.branches.length} drawn branches have an approximate fork point.`
+              ? `${layout.counts.approximate} of ${layout.branches.length} drawn branches have an unknown fork point.`
               : 'Every drawn branch has a fork point taken from fetched commits.'}
             {layout.hiddenBranches > 0
               ? ` ${layout.hiddenBranches} more ${layout.hiddenBranches === 1 ? 'branch is' : 'branches are'} available with “Show more”.`
@@ -1044,7 +1071,7 @@ function BranchNode({
       {...hoverProps}
       onClick={onSelect}
       aria-label={`Branch ${branch.name}${checkout ? ', Local checkout' : ''}`}
-      title={`${branch.name}\n${branch.exact ? 'Fork point: exact' : 'Fork point: approximate'}`}
+      title={`${branch.name}\n${branch.exact ? 'Fork point: exact' : 'Fork point: unknown'}`}
       className={cn(
         'absolute z-20 flex -translate-y-1/2 items-center gap-2 text-left transition-opacity',
         muted ? 'opacity-40' : 'opacity-100',
@@ -1095,7 +1122,7 @@ function BranchNode({
             <span className="text-[#8ee0c4]">· {branch.ahead} unpushed</span>
           ) : null}
           {branch.local && !branch.upstream ? <span className="text-faint/70">· local only</span> : null}
-          {!branch.exact ? <span className="text-faint/70">· approx</span> : null}
+          {!branch.exact ? <span className="text-faint/70">· fork unknown</span> : null}
           {checkout && checkout.dirty > 0 ? (
             <span className="text-[#8ee0c4]">
               · {checkout.dirty} file{checkout.dirty === 1 ? '' : 's'}
@@ -1281,7 +1308,7 @@ function Tooltip({ tip, layout, width, height }: { tip: Tip; layout: TopologyLay
             label="Pull requests"
             value={branch.prNumbers.length > 0 ? branch.prNumbers.map((number) => `#${number}`).join(', ') : 'none open'}
           />
-          <TipRow label="Fork point" value={branch.exact ? 'exact' : 'approximate'} />
+          <TipRow label="Fork point" value={branch.exact ? 'exact' : 'unknown'} />
           {branch.local ? (
             <>
               <TipRow label="Upstream" value={branch.upstream ?? 'none (local only)'} mono />
@@ -1400,7 +1427,7 @@ function DetailPanel({ repo, layout, branch, commit, pull, pullNode, onClose, on
                   {branch.state === 'draft' ? <Badge variant="warning">Draft PR</Badge> : null}
                   {branch.state === 'pr' ? <Badge variant="warning">Open PR</Badge> : null}
                   {branch.stale ? <Badge variant="muted">Stale</Badge> : null}
-                  {!branch.exact ? <Badge variant="outline">Approximate fork</Badge> : null}
+                  {!branch.exact ? <Badge variant="outline">Fork point unknown</Badge> : null}
                 </>
               ) : null}
               {pull ? (
@@ -1429,7 +1456,10 @@ function DetailPanel({ repo, layout, branch, commit, pull, pullNode, onClose, on
                 value={branch.lastUpdate ? `${timeAgo(branch.lastUpdate)} · from its pull request` : 'Not fetched'}
               />
               <PanelRow label="Open PRs" value={branch.prNumbers.length > 0 ? branch.prNumbers.length : 'none'} />
-              <PanelRow label="Fork point" value={branch.exact ? 'Exact — head is a fetched commit' : 'Approximate'} />
+              <PanelRow
+                label="Fork point"
+                value={branch.exact ? 'Exact — head is a fetched commit' : 'Unknown — merge-base not fetched'}
+              />
               {branch.local ? (
                 <>
                   <PanelRow
@@ -1458,8 +1488,8 @@ function DetailPanel({ repo, layout, branch, commit, pull, pullNode, onClose, on
               ) : (
                 <span className="flex gap-1.5">
                   <AlertTriangle className="mt-0.5 size-3 shrink-0 text-brand-2" />
-                  GitHub&apos;s branch list has no merge-base, so this branch is attached at a deterministic approximate
-                  point on the timeline. The dashed connector says the fork point is unknown.
+                  GitHub&apos;s branch list has no merge-base. This branch is shown in the unknown-origin gutter; its fork
+                  point is not inferred.
                 </span>
               )}
             </div>
@@ -1605,7 +1635,7 @@ function DetailPanel({ repo, layout, branch, commit, pull, pullNode, onClose, on
                 </a>
               </Button>
             ) : null}
-            <Button variant="outline" size="sm" onClick={() => onFocus((branch.forkX + branch.headX) / 2, branch.y)}>
+            <Button variant="outline" size="sm" onClick={() => onFocus(branchFocusX(branch), branch.y)}>
               Center on branch
             </Button>
           </>

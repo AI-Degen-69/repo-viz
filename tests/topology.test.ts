@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { TopologyCanvas } from '../src/components/topology-canvas'
 import { getBranchColor } from '../src/lib/branch-color'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
-import { layoutTopology } from '../src/lib/topology'
+import { layoutTopology, REMOTE_HEAD_CARD_WIDTH } from '../src/lib/topology'
 import { handleTopologyWheel } from '../src/lib/topology-wheel'
 import type { RepoBranch, RepoMergedPullRequest, RepoModel } from '../src/lib/repo'
 
@@ -219,6 +219,15 @@ test('a large repository starts with a readable subset and expands to all branch
   expect(expanded.hiddenBranches).toBe(0)
   expect(expanded.branches).toHaveLength(100)
 
+  for (const layout of [collapsed, expanded]) {
+    for (const node of layout.branches.filter((branchNode) => !branchNode.exact)) {
+      expect(node.forkX).toBeNull()
+      expect(node.unknownOriginX).not.toBeNull()
+      const labelWidth = Math.min(268, 78 + node.name.length * 6.3)
+      expect(layout.width).toBeGreaterThanOrEqual(node.headX + Math.floor(labelWidth))
+    }
+  }
+
   // A small repository has nothing to collapse.
   expect(layoutTopology(repo([branch('main', 'a'.repeat(40)), branch('feature/a', 'b'.repeat(40))])).collapsible).toBe(
     false,
@@ -242,6 +251,36 @@ test('a branch head that is a fetched commit is exact; one that is not is explic
   expect(layout.counts.approximate).toBe(1)
   expect(layout.branchEdges.find((edge) => edge.branch === 'feature/unknown')?.dashed).toBe(true)
   expect(layout.branchEdges.find((edge) => edge.branch === 'release/2.4')?.dashed).toBe(false)
+})
+
+test('unknown fork points use independent gutter rows, not timeline coordinates', () => {
+  const layout = layoutTopology(
+    repo([
+      branch('main', 'a'.repeat(40)),
+      branch('release/exact', 'b'.repeat(40)),
+      branch('feature/unknown-a', 'x'.repeat(40)),
+      branch('feature/unknown-b', 'y'.repeat(40)),
+    ]),
+  )
+  const exact = layout.branches.find((item) => item.name === 'release/exact')
+  const unknownA = layout.branches.find((item) => item.name === 'feature/unknown-a')
+  const unknownB = layout.branches.find((item) => item.name === 'feature/unknown-b')
+  const exactCommit = layout.commits.find((item) => item.sha === 'b'.repeat(40))
+  const edgeA = layout.branchEdges.find((item) => item.branch === 'feature/unknown-a')
+  const edgeB = layout.branchEdges.find((item) => item.branch === 'feature/unknown-b')
+
+  expect(exact?.forkX).toBe(exactCommit?.x)
+  expect(exact?.unknownOriginX).toBeNull()
+  expect(unknownA?.forkX).toBeNull()
+  expect(unknownB?.forkX).toBeNull()
+  expect(unknownA?.unknownOriginX).toBeGreaterThan(layout.head.x + REMOTE_HEAD_CARD_WIDTH / 2)
+  expect(unknownB?.unknownOriginX).toBe(unknownA?.unknownOriginX)
+  expect(unknownA?.y).not.toBe(unknownB?.y)
+  expect(edgeA?.d).toBe(`M ${unknownA?.unknownOriginX} ${unknownA?.y} L ${unknownA?.headX} ${unknownA?.y}`)
+  expect(edgeB?.d).toBe(`M ${unknownB?.unknownOriginX} ${unknownB?.y} L ${unknownB?.headX} ${unknownB?.y}`)
+  expect(edgeA?.dashed).toBe(true)
+  expect(edgeB?.dashed).toBe(true)
+  expect(layout.width).toBeGreaterThan((unknownA?.headX ?? 0) + 150)
 })
 
 test('places merged pull requests only at exact visible commit anchors', () => {
@@ -574,6 +613,29 @@ test('renders a branch checkout inline and keeps default and detached checkout m
   expect(visibleBranchText.match(/feature\/inline-checkout/g)).toHaveLength(1)
   expect(markup).toContain('detached HEAD')
   expect(visibleText.match(/Local checkout/g)).toHaveLength(3)
+})
+
+test('renders unknown branches in a labeled gutter without changing exact connectors', () => {
+  const markup = renderToStaticMarkup(
+    createElement(TopologyCanvas, {
+      repo: repo([
+        branch('main', 'a'.repeat(40)),
+        branch('feature/exact', 'b'.repeat(40)),
+        branch('feature/unknown', 'x'.repeat(40)),
+      ]),
+      live: false,
+      fetchedAt: null,
+    }),
+  )
+  const pathFor = (name: string) =>
+    markup.match(new RegExp(`<path\\b(?=[^>]*data-flow="branch:${name}")[^>]*>`))?.[0]
+
+  expect(markup).toContain('Fork point unknown')
+  expect(markup).toContain('data-unknown-origin-label="true"')
+  expect(markup).toContain('absolute right-3 top-12')
+  expect(markup).toContain('data-unknown-origin="feature/unknown"')
+  expect(pathFor('feature/unknown')).toContain('stroke-dasharray="3 7"')
+  expect(pathFor('feature/exact')).not.toContain('stroke-dasharray')
 })
 
 test('renders topology motion as enabled by default', () => {
