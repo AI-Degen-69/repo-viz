@@ -508,3 +508,54 @@ test('renders topology motion as enabled by default', () => {
   expect(markup).toContain('aria-pressed="true"')
   expect(markup).toContain('data-motion="on"')
 })
+
+test('renders directional flow only for the timeline, exact branches and placed merges', () => {
+  const featured = repo(
+    [
+      branch('main', 'a'.repeat(40)),
+      branch('feature/exact', 'b'.repeat(40), { pullRequests: [7] }),
+      branch('feature/approx', 'x'.repeat(40)),
+    ],
+    {
+      pullRequests: [
+        {
+          number: 7,
+          title: 'Open change',
+          author: 'ada',
+          avatarUrl: '',
+          head: 'acme:feature/exact',
+          base: 'main',
+          draft: false,
+          createdAt: daysAgo(2),
+          updatedAt: daysAgo(1),
+          url: 'https://github.com/acme/atlas/pull/7',
+          comments: 0,
+          labels: [],
+        },
+      ],
+      mergedPullRequests: [mergedPull(41, 'a'.repeat(40)), mergedPull(42, 'missing-sha')],
+    },
+  )
+  const markup = renderToStaticMarkup(
+    createElement(TopologyCanvas, { repo: featured, live: false, fetchedAt: null }),
+  )
+  const pathFor = (flow: string) =>
+    markup.match(new RegExp(`<(?:path|line)\\b(?=[^>]*data-flow="${flow}")[^>]*>`))?.[0]
+
+  expect(pathFor('timeline')).toContain('flow-line')
+  expect(pathFor('branch:feature/exact')).toContain('flow-line')
+  expect(pathFor('branch:feature/approx')).not.toContain('flow-line')
+  expect(pathFor('open-pull:7')).not.toContain('flow-line')
+  expect(pathFor('merged-pull:41')).toContain('flow-line')
+  expect(markup).toContain('Merged PR #41')
+  expect(markup).toContain('Recent merged PRs without a visible merge commit are not drawn.')
+
+  const fullyPlacedMarkup = renderToStaticMarkup(
+    createElement(TopologyCanvas, {
+      repo: { ...featured, mergedPullRequests: [mergedPull(41, 'a'.repeat(40))] },
+      live: false,
+      fetchedAt: null,
+    }),
+  )
+  expect(fullyPlacedMarkup).not.toContain('Recent merged PRs without a visible merge commit are not drawn.')
+})

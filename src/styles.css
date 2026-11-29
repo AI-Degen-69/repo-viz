@@ -210,6 +210,19 @@
   }
 }
 
+@keyframes topology-flow {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .topology-motion-on .flow-line:not(.flow-static) {
+    stroke-dasharray: 2 14;
+    animation: topology-flow 3s linear infinite;
+  }
+}
+
 /*
   The depth edge, as in the Freebuff desktop app: no painted border, an inset
   1px edge and a 2px highlight along the top so the surface reads as lit from

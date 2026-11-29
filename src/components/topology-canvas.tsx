@@ -428,6 +428,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
           className={cn(
             'relative h-[calc(100dvh-270px)] max-h-[860px] min-h-[520px] w-full select-none overflow-hidden bg-[#0a0807]',
             dragging ? 'cursor-grabbing' : 'cursor-grab',
+            motionActive && 'topology-motion-on',
           )}
           style={{ touchAction: 'none' }}
         >
@@ -471,6 +472,33 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 <marker id="topo-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
                   <path d="M0,0 L7,4 L0,8 Z" fill="rgb(255 181 71 / 0.75)" />
                 </marker>
+                <marker
+                  id="topo-merged-arrow"
+                  viewBox="0 0 8 8"
+                  refX="7"
+                  refY="4"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto"
+                >
+                  <path d="M0,0 L7,4 L0,8 Z" fill="#8ee0c4" />
+                </marker>
+                {layout.branchEdges.map((edge, index) =>
+                  edge.dashed ? null : (
+                    <marker
+                      key={`branch-arrow:${edge.branch}`}
+                      id={`topo-branch-arrow-${index}`}
+                      viewBox="0 0 8 8"
+                      refX="7"
+                      refY="4"
+                      markerWidth="7"
+                      markerHeight="7"
+                      orient="auto"
+                    >
+                      <path d="M0,0 L7,4 L0,8 Z" fill={getBranchColor(edge.branch, layout.defaultBranch)} />
+                    </marker>
+                  ),
+                )}
               </defs>
 
               {/* The central spine: the default branch, flowing left to right. */}
@@ -503,15 +531,20 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 strokeWidth={2.6}
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
+                data-flow="timeline"
+                className={motionActive ? 'flow-line' : undefined}
+                markerEnd="url(#topo-arrow)"
               />
 
               {/* Branch paths, then their pull-request links back to the target. */}
-              {layout.branchEdges.map((edge) => {
+              {layout.branchEdges.map((edge, index) => {
                 const active = edge.branch === focusBranch
                 const muted = Boolean(focusBranch) && !active
                 return (
                   <path
                     key={edge.id}
+                    data-flow={`branch:${edge.branch}`}
+                    className={cn(motionActive && !edge.dashed && 'flow-line', edge.dashed && 'flow-static')}
                     d={edge.d}
                     fill="none"
                     stroke={getBranchColor(edge.branch, layout.defaultBranch)}
@@ -520,6 +553,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                     strokeDasharray={edge.dashed ? '3 7' : undefined}
                     strokeLinecap="round"
                     vectorEffect="non-scaling-stroke"
+                    markerEnd={!edge.dashed ? `url(#topo-branch-arrow-${index})` : undefined}
                   />
                 )
               })}
@@ -530,6 +564,8 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 return (
                   <path
                     key={edge.id}
+                    data-flow={`open-pull:${edge.number}`}
+                    className="flow-static"
                     d={edge.d}
                     fill="none"
                     stroke={
@@ -543,6 +579,21 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                   />
                 )
               })}
+
+              {layout.mergedPullEdges.map((edge) => (
+                <path
+                  key={edge.id}
+                  data-flow={`merged-pull:${edge.number}`}
+                  className={motionActive ? 'flow-line' : undefined}
+                  d={edge.d}
+                  fill="none"
+                  stroke="#8ee0c4"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                  markerEnd="url(#topo-merged-arrow)"
+                />
+              ))}
 
               {/* Dashed connector between the remote HEAD card and the head node. */}
               <line
@@ -637,6 +688,16 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 onSelect={() => select({ kind: 'commit', sha: commit.sha })}
                 hoverProps={hovering(commit.id)}
               />
+            ))}
+
+            {layout.mergedPulls.map((pull) => (
+              <span
+                key={pull.id}
+                className="absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#8ee0c4]/35 bg-surface px-2 py-0.5 font-mono text-caption text-[#8ee0c4]"
+                style={{ left: pull.x, top: pull.y }}
+              >
+                Merged PR #{pull.number}
+              </span>
             ))}
 
             {layout.branches.map((branch) => (
@@ -837,6 +898,9 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
               ? 'Remote HEAD, selected position and LOCAL CHECKOUT are three different things.'
               : 'Selection shows what you are viewing, not your local checkout.'}
           </span>
+          {layout.unplacedMergedPulls > 0 ? (
+            <span>Recent merged PRs without a visible merge commit are not drawn.</span>
+          ) : null}
           <span className="ml-auto flex items-center gap-1">
             <Lock className="size-2.5" /> Read-only
           </span>
