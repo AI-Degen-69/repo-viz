@@ -2,7 +2,15 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 
 import { counted } from '../lib/repo'
-import type { RepoBranch, RepoCommit, RepoContributor, RepoLanguage, RepoModel, RepoPullRequest } from '../lib/repo'
+import type {
+  RepoBranch,
+  RepoCommit,
+  RepoContributor,
+  RepoLanguage,
+  RepoMergedPullRequest,
+  RepoModel,
+  RepoPullRequest,
+} from '../lib/repo'
 
 // The Worker in front of the static site. It reads public GitHub data and
 // returns the one repo shape the map renders. It never writes to GitHub.
@@ -67,6 +75,8 @@ type GhPull = {
   html_url: string
   comments: number
   labels: { name: string; color: string }[]
+  merged_at?: string | null
+  merge_commit_sha?: string | null
 }
 type GhContributor = { login: string; avatar_url: string; contributions: number; html_url: string }
 type GhCommit = {
@@ -76,6 +86,7 @@ type GhCommit = {
   author: { login: string; avatar_url: string } | null
 }
 type GhActivity = { week: number; total: number }
+const MERGED_PULL_LIMIT = 20
 
 type GhResult<T> = { ok: true; data: T } | { ok: false; status: number }
 
@@ -204,33 +215,55 @@ async function loadRepo(target: { owner: string; name: string }, token?: string)
     }
   }
 
-  const [branchesPage, pullsPage, languagesResult, contributorsResult, commitsResult, activityResult] =
+  const [
+    branchesPage,
+    pullsPage,
+    mergedPullsPage,
+    languagesResult,
+    contributorsResult,
+    commitsResult,
+    activityResult,
+  ] =
     await Promise.all([
       ghPaged<GhBranch>(`${base}/branches`, token),
       ghPaged<GhPull>(`${base}/pulls?state=open&sort=updated&direction=desc`, token),
+      ghPaged<GhPull>(`${base}/pulls?state=closed&sort=updated&direction=desc`, token),
       gh<Record<string, number>>(`${base}/languages`, token),
       gh<GhContributor[]>(`${base}/contributors?per_page=12`, token),
-      gh<GhCommit[]>(`${base}/commits?per_page=8`, token),
+      gh<GhCommit[]>(`${base}/commits?sha=${encodeURIComponent(ghRepo.default_branch)}&per_page=40`, token),
       gh<GhActivity[]>(`${base}/stats/commit_activity`, token),
     ])
 
   const rawPulls = pullsPage.items
+  const toRepoPullRequest = (pull: GhPull): RepoPullRequest => ({
+    number: pull.number,
+    title: pull.title,
+    author: pull.user?.login ?? 'ghost',
+    avatarUrl: pull.user?.avatar_url ?? '',
+    head: pull.head?.label ?? pull.head?.ref ?? '',
+    base: pull.base?.ref ?? '',
+    draft: Boolean(pull.draft),
+    createdAt: pull.created_at,
+    updatedAt: pull.updated_at,
+    url: pull.html_url,
+    comments: pull.comments ?? 0,
+    labels: (pull.labels ?? []).slice(0, 3).map((label) => ({ name: label.name, color: label.color })),
+  })
   const pullRequests: RepoPullRequest[] = rawPulls
-    .map((pull) => ({
-      number: pull.number,
-      title: pull.title,
-      author: pull.user?.login ?? 'ghost',
-      avatarUrl: pull.user?.avatar_url ?? '',
-      head: pull.head?.label ?? pull.head?.ref ?? '',
-      base: pull.base?.ref ?? '',
-      draft: Boolean(pull.draft),
-      createdAt: pull.created_at,
-      updatedAt: pull.updated_at,
-      url: pull.html_url,
-      comments: pull.comments ?? 0,
-      labels: (pull.labels ?? []).slice(0, 3).map((label) => ({ name: label.name, color: label.color })),
-    }))
+    .map(toRepoPullRequest)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+  const mergedPullRequests: RepoMergedPullRequest[] = mergedPullsPage.items
+    .filter(
+      (pull): pull is GhPull & { merged_at: string; merge_commit_sha: string } =>
+        Boolean(pull.merged_at && pull.merge_commit_sha),
+    )
+    .sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at))
+    .slice(0, MERGED_PULL_LIMIT)
+    .map((pull) => ({
+      ...toRepoPullRequest(pull),
+      mergedAt: pull.merged_at,
+      mergeCommitSha: pull.merge_commit_sha,
+    }))
 
   // `head.label` is "owner:branch", not a branch name, so it cannot be matched
   // against this repository's branches. Only a head that lives in this
@@ -325,6 +358,7 @@ async function loadRepo(target: { owner: string; name: string }, token?: string)
     cloneUrl: ghRepo.clone_url,
     branches,
     pullRequests,
+    mergedPullRequests,
     languages: languagesOf(languagesResult.ok ? languagesResult.data : null),
     contributors,
     commits,
@@ -332,10 +366,16 @@ async function loadRepo(target: { owner: string; name: string }, token?: string)
     ...(truncated.branches || truncated.pullRequests ? { truncated } : {}),
   }
 
-  const partial = [branchesPage, pullsPage, contributorsResult, commitsResult].some((result) => !result.ok)
+  const partial = [branchesPage, pullsPage, mergedPullsPage, contributorsResult, commitsResult].some(
+    (result) => !result.ok,
+  )
   // A capped list and a failed read can both be true, so each keeps its own
   // sentence instead of one notice hiding the other.
-  const capped = [...(branchesPage.truncated ? ['branches'] : []), ...(pullsPage.truncated ? ['open pull requests'] : [])]
+  const capped = [
+    ...(branchesPage.truncated ? ['branches'] : []),
+    ...(pullsPage.truncated ? ['open pull requests'] : []),
+    ...(mergedPullsPage.truncated ? ['closed pull requests'] : []),
+  ]
   const notices: string[] = []
   if (capped.length) {
     notices.push(
