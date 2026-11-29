@@ -509,7 +509,7 @@ test('renders topology motion as enabled by default', () => {
   expect(markup).toContain('data-motion="on"')
 })
 
-test('renders directional flow only for the timeline, exact branches and placed merges', () => {
+test('keeps idle flow motion to one marker and draws static direction cues for other paths', () => {
   const featured = repo(
     [
       branch('main', 'a'.repeat(40)),
@@ -542,11 +542,18 @@ test('renders directional flow only for the timeline, exact branches and placed 
   const pathFor = (flow: string) =>
     markup.match(new RegExp(`<(?:path|line)\\b(?=[^>]*data-flow="${flow}")[^>]*>`))?.[0]
 
-  expect(pathFor('timeline')).toContain('flow-line')
-  expect(pathFor('branch:feature/exact')).toContain('flow-line')
+  expect(pathFor('timeline')).not.toContain('flow-line')
+  expect(pathFor('branch:feature/exact')).not.toContain('flow-line')
   expect(pathFor('branch:feature/approx')).not.toContain('flow-line')
   expect(pathFor('open-pull:7')).not.toContain('flow-line')
-  expect(pathFor('merged-pull:41')).toContain('flow-line')
+  expect(pathFor('merged-pull:41')).not.toContain('flow-line')
+  expect(markup).toContain('data-flow-marker="timeline"')
+  expect(markup).not.toContain('data-flow-marker="branch:feature/exact"')
+  expect(markup).not.toContain('data-flow-marker="branch:feature/approx"')
+  expect(markup).not.toContain('data-flow-marker="open-pull:7"')
+  expect(markup).not.toContain('data-flow-marker="merged-pull:41"')
+  expect(markup.match(/<animateMotion\b/g)).toHaveLength(1)
+  expect(markup).toContain('repeatCount="1"')
   expect(markup).toContain('Merged PR #41')
   expect(markup).toContain('Recent merged PRs without a visible merge commit are not drawn.')
 

@@ -318,6 +318,12 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
       : null
   const selectedCommit =
     selection?.kind === 'commit' ? (layout.commits.find((commit) => commit.sha === selection.sha) ?? null) : null
+  const selectedMergedPull = selectedCommit
+    ? layout.mergedPulls.find((pull) => pull.mergeCommitSha === selectedCommit.sha)
+    : null
+  const selectedMergedEdge = selectedMergedPull
+    ? layout.mergedPullEdges.find((edge) => edge.number === selectedMergedPull.number)
+    : null
 
   const highlightedBranch = selectedBranch?.name ?? selectedPullNode?.branch ?? null
   const highlightedPull = selectedPull?.number ?? null
@@ -532,9 +538,15 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
                 data-flow="timeline"
-                className={motionActive ? 'flow-line' : undefined}
                 markerEnd="url(#topo-arrow)"
               />
+              {motionActive ? (
+                <FlowMarker
+                  flow="timeline"
+                  d={`M ${layout.startX} ${layout.spineY} L ${layout.endX} ${layout.spineY}`}
+                  color="#fff1d2"
+                />
+              ) : null}
 
               {/* Branch paths, then their pull-request links back to the target. */}
               {layout.branchEdges.map((edge, index) => {
@@ -544,7 +556,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                   <path
                     key={edge.id}
                     data-flow={`branch:${edge.branch}`}
-                    className={cn(motionActive && !edge.dashed && 'flow-line', edge.dashed && 'flow-static')}
+                    className={edge.dashed ? 'flow-static' : undefined}
                     d={edge.d}
                     fill="none"
                     stroke={getBranchColor(edge.branch, layout.defaultBranch)}
@@ -557,6 +569,18 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                   />
                 )
               })}
+              {motionActive
+                ? layout.branchEdges
+                    .filter((edge) => !edge.dashed && edge.branch === focusBranch)
+                    .map((edge) => (
+                      <FlowMarker
+                        key={`flow-marker:${edge.branch}`}
+                        flow={`branch:${edge.branch}`}
+                        d={edge.d}
+                        color={getBranchColor(edge.branch, layout.defaultBranch)}
+                      />
+                    ))
+                : null}
 
               {layout.pullEdges.map((edge) => {
                 const active = focusPull === edge.number
@@ -584,7 +608,6 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 <path
                   key={edge.id}
                   data-flow={`merged-pull:${edge.number}`}
-                  className={motionActive ? 'flow-line' : undefined}
                   d={edge.d}
                   fill="none"
                   stroke="#8ee0c4"
@@ -594,6 +617,13 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                   markerEnd="url(#topo-merged-arrow)"
                 />
               ))}
+              {motionActive && selectedMergedEdge ? (
+                <FlowMarker
+                  flow={`merged-pull:${selectedMergedEdge.number}`}
+                  d={selectedMergedEdge.d}
+                  color="#8ee0c4"
+                />
+              ) : null}
 
               {/* Dashed connector between the remote HEAD card and the head node. */}
               <line
@@ -907,6 +937,14 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
         </div>
       </div>
     </section>
+  )
+}
+
+function FlowMarker({ flow, d, color }: { flow: string; d: string; color: string }) {
+  return (
+    <circle data-flow-marker={flow} r={2.5} fill={color} pointerEvents="none" aria-hidden="true">
+      <animateMotion path={d} dur="1.6s" repeatCount="1" fill="freeze" />
+    </circle>
   )
 }
 
