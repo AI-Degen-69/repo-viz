@@ -10,7 +10,7 @@
 //    is drawn with a dashed connector and an "approx" label. GitHub's branch
 //    list does not include a merge-base, so inventing one would be a lie.
 
-import type { RepoModel, RepoPullRequest } from './repo'
+import type { RepoMergedPullRequest, RepoModel, RepoPullRequest } from './repo'
 
 export type TopologySelection =
   | { kind: 'branch'; name: string }
@@ -70,6 +70,15 @@ export type TopologyPullNode = {
   target: TopologyPullTarget
 }
 
+export type TopologyMergedPullNode = {
+  id: string
+  number: number
+  pr: RepoMergedPullRequest
+  x: number
+  y: number
+  mergeCommitSha: string
+}
+
 export type TopologyEdge = {
   id: string
   d: string
@@ -117,8 +126,11 @@ export type TopologyLayout = {
   commits: TopologyCommitNode[]
   branches: TopologyBranchNode[]
   pulls: TopologyPullNode[]
+  mergedPulls: TopologyMergedPullNode[]
   branchEdges: TopologyBranchEdge[]
   pullEdges: TopologyEdge[]
+  mergedPullEdges: TopologyEdge[]
+  unplacedMergedPulls: number
   checkouts: TopologyCheckout[]
   historyKnown: boolean
   // True when the repository holds more branches than the readable subset.
@@ -292,6 +304,38 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
   const spineY = Math.round(height / 2)
 
   for (const commit of commits) commit.y = spineY
+
+  const mergedPulls: TopologyMergedPullNode[] = []
+  const mergedPullEdges: TopologyEdge[] = []
+  const mergeSlots = new Map<string, number>()
+  let unplacedMergedPulls = 0
+  for (const pr of repo.mergedPullRequests ?? []) {
+    const mergeCommit = commitBySha.get(pr.mergeCommitSha)
+    if (!mergeCommit) {
+      unplacedMergedPulls += 1
+      continue
+    }
+
+    const slot = mergeSlots.get(mergeCommit.sha) ?? 0
+    mergeSlots.set(mergeCommit.sha, slot + 1)
+    const offset = 34 + Math.floor(slot / 2) * 24
+    const y = mergeCommit.y + (slot % 2 === 0 ? -offset : offset)
+    const x = mergeCommit.x
+    mergedPulls.push({
+      id: `merged-pull:${pr.number}`,
+      number: pr.number,
+      pr,
+      x,
+      y,
+      mergeCommitSha: pr.mergeCommitSha,
+    })
+    mergedPullEdges.push({
+      id: `merged-pull-target:${pr.number}`,
+      d: `M ${x} ${y} L ${mergeCommit.x} ${mergeCommit.y}`,
+      dashed: false,
+      number: pr.number,
+    })
+  }
 
   const branches: TopologyBranchNode[] = placements.map(({ branch, forkX, headX, side, lane }) => {
     const y = spineY + side * (LANE_OFFSET + (lane - 1) * laneGap)
@@ -490,8 +534,11 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     commits,
     branches,
     pulls,
+    mergedPulls,
     branchEdges,
     pullEdges,
+    mergedPullEdges,
+    unplacedMergedPulls,
     checkouts,
     historyKnown: ordered.length > 0,
     collapsible: othersAll.length > VISIBLE_BRANCHES,

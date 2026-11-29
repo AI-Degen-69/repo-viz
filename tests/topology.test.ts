@@ -6,7 +6,7 @@ import { TopologyCanvas } from '../src/components/topology-canvas'
 import { getBranchColor } from '../src/lib/branch-color'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
 import { layoutTopology } from '../src/lib/topology'
-import type { RepoBranch, RepoModel } from '../src/lib/repo'
+import type { RepoBranch, RepoMergedPullRequest, RepoModel } from '../src/lib/repo'
 
 const NOW = '2026-11-27T12:00:00.000Z'
 const daysAgo = (days: number) => new Date(Date.parse(NOW) - days * 86_400_000).toISOString()
@@ -79,6 +79,23 @@ const branch = (name: string, sha: string, extra: Partial<RepoBranch> = {}): Rep
   ...extra,
 })
 
+const mergedPull = (number: number, mergeCommitSha: string): RepoMergedPullRequest => ({
+  number,
+  title: `Merged change ${number}`,
+  author: 'ada',
+  avatarUrl: '',
+  head: `feature/${number}`,
+  base: 'main',
+  draft: false,
+  createdAt: daysAgo(5),
+  updatedAt: daysAgo(1),
+  url: `https://github.com/acme/atlas/pull/${number}`,
+  comments: 0,
+  labels: [],
+  mergedAt: daysAgo(1),
+  mergeCommitSha,
+})
+
 test('every count and name in the layout comes from the one repository passed in', () => {
   const first = repo([branch('main', 'a'.repeat(40)), branch('feature/a', 'x'.repeat(40))])
   const second = repo([branch('main', 'a'.repeat(40)), branch('fix/b', 'y'.repeat(40)), branch('chore/c', 'z'.repeat(40))], {
@@ -143,6 +160,41 @@ test('a branch head that is a fetched commit is exact; one that is not is explic
   expect(layout.counts.approximate).toBe(1)
   expect(layout.branchEdges.find((edge) => edge.branch === 'feature/unknown')?.dashed).toBe(true)
   expect(layout.branchEdges.find((edge) => edge.branch === 'release/2.4')?.dashed).toBe(false)
+})
+
+test('places merged pull requests only at exact visible commit anchors', () => {
+  const featured = repo([branch('main', 'a'.repeat(40))], {
+    pullRequests: [
+      {
+        number: 7,
+        title: 'Open change',
+        author: 'ada',
+        avatarUrl: '',
+        head: 'outside:topic',
+        base: 'main',
+        draft: false,
+        createdAt: daysAgo(2),
+        updatedAt: daysAgo(1),
+        url: 'https://github.com/acme/atlas/pull/7',
+        comments: 0,
+        labels: [],
+      },
+    ],
+    mergedPullRequests: [
+      mergedPull(41, 'a'.repeat(40)),
+      mergedPull(43, 'a'.repeat(40)),
+      mergedPull(42, 'missing-sha'),
+    ],
+  })
+  const layout = layoutTopology(featured)
+  const commit = layout.commits.find((item) => item.sha === 'a'.repeat(40))
+
+  expect(layout.mergedPulls.map((pull) => pull.number)).toEqual([41, 43])
+  expect(layout.mergedPulls[0]?.x).toBe(commit?.x)
+  expect(layout.mergedPulls[0]?.y).not.toBe(layout.mergedPulls[1]?.y)
+  expect(layout.mergedPullEdges).toHaveLength(2)
+  expect(layout.unplacedMergedPulls).toBe(1)
+  expect(layout.counts.pulls).toBe(featured.pullRequests.length)
 })
 
 test('at most two pull-request markers per branch, with no edge to a hidden marker', () => {
