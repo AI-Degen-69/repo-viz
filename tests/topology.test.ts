@@ -606,6 +606,27 @@ test('renders a branch checkout inline and keeps default and detached checkout m
   expect(visibleText.match(/Local checkout/g)).toHaveLength(3)
 })
 
+test('renders unknown branches in a labeled gutter without changing exact connectors', () => {
+  const markup = renderToStaticMarkup(
+    createElement(TopologyCanvas, {
+      repo: repo([
+        branch('main', 'a'.repeat(40)),
+        branch('feature/exact', 'b'.repeat(40)),
+        branch('feature/unknown', 'x'.repeat(40)),
+      ]),
+      live: false,
+      fetchedAt: null,
+    }),
+  )
+  const pathFor = (name: string) =>
+    markup.match(new RegExp(`<path\\b(?=[^>]*data-flow="branch:${name}")[^>]*>`))?.[0]
+
+  expect(markup).toContain('Fork point unknown')
+  expect(markup).toContain('data-unknown-origin="feature/unknown"')
+  expect(pathFor('feature/unknown')).toContain('stroke-dasharray="3 7"')
+  expect(pathFor('feature/exact')).not.toContain('stroke-dasharray')
+})
+
 test('renders topology motion as enabled by default', () => {
   const markup = renderToStaticMarkup(
     createElement(TopologyCanvas, {
