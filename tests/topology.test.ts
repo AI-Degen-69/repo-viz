@@ -219,6 +219,15 @@ test('a large repository starts with a readable subset and expands to all branch
   expect(expanded.hiddenBranches).toBe(0)
   expect(expanded.branches).toHaveLength(100)
 
+  for (const layout of [collapsed, expanded]) {
+    for (const node of layout.branches.filter((branchNode) => !branchNode.exact)) {
+      expect(node.forkX).toBeNull()
+      expect(node.unknownOriginX).not.toBeNull()
+      const labelWidth = Math.min(268, 78 + node.name.length * 6.3)
+      expect(layout.width).toBeGreaterThanOrEqual(node.headX + Math.floor(labelWidth))
+    }
+  }
+
   // A small repository has nothing to collapse.
   expect(layoutTopology(repo([branch('main', 'a'.repeat(40)), branch('feature/a', 'b'.repeat(40))])).collapsible).toBe(
     false,
@@ -622,6 +631,8 @@ test('renders unknown branches in a labeled gutter without changing exact connec
     markup.match(new RegExp(`<path\\b(?=[^>]*data-flow="branch:${name}")[^>]*>`))?.[0]
 
   expect(markup).toContain('Fork point unknown')
+  expect(markup).toContain('data-unknown-origin-label="true"')
+  expect(markup).toContain('absolute right-3 top-12')
   expect(markup).toContain('data-unknown-origin="feature/unknown"')
   expect(pathFor('feature/unknown')).toContain('stroke-dasharray="3 7"')
   expect(pathFor('feature/exact')).not.toContain('stroke-dasharray')

@@ -98,9 +98,6 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
       ),
     [layout.branches],
   )
-  const unknownGutterX = unknownBranches[0]?.unknownOriginX ?? 0
-  const unknownGutterTop =
-    unknownBranches.length > 0 ? Math.min(...unknownBranches.map((branch) => branch.y)) - 36 : layout.spineY
   const pullsByNumber = useMemo(() => new Map(layout.pulls.map((pull) => [pull.number, pull])), [layout])
   const checkoutsByBranch = useMemo(() => {
     const byBranch = new Map<string, TopologyCheckout>()
@@ -187,10 +184,8 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
     [applyView, layout.height, layout.width, size.height, size.width],
   )
 
-  // The opening position. When the topology is taller than the viewport (a
-  // repository with dozens of branches), the whole thing would shrink to an
-  // unreadable smudge, so the timeline is framed at a readable zoom instead and
-  // the rest of the map is a pan away.
+  // Center the timeline on tall maps. Unknown-origin maps can reduce zoom to
+  // keep their separate gutter inside the opening horizontal frame.
   const resetView = useCallback(
     (animate = true) => {
       if (!size.width || !size.height) return
@@ -206,7 +201,8 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
         )
         return
       }
-      const k = Math.max(0.42, clampZoom(Math.min(fitWidth, 0.92)))
+      const minOverviewZoom = layout.counts.approximate > 0 ? MIN_ZOOM : 0.42
+      const k = Math.max(minOverviewZoom, clampZoom(Math.min(fitWidth, 0.92)))
       applyView(
         {
           k,
@@ -727,26 +723,18 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             ) : null}
 
             {unknownBranches.length > 0 ? (
-              <>
-                <p
-                  className="pointer-events-none absolute z-10 whitespace-nowrap text-micro font-medium text-faint"
-                  style={{ left: unknownGutterX, top: unknownGutterTop }}
+              unknownBranches.map((branch) => (
+                <span
+                  key={`unknown-origin:${branch.name}`}
+                  data-unknown-origin={branch.name}
+                  role="img"
+                  aria-label={`Fork point unknown for ${branch.name}`}
+                  className="pointer-events-none absolute z-20 grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line-strong bg-surface text-micro font-semibold text-faint"
+                  style={{ left: branch.unknownOriginX, top: branch.y }}
                 >
-                  Fork point unknown
-                </p>
-                {unknownBranches.map((branch) => (
-                  <span
-                    key={`unknown-origin:${branch.name}`}
-                    data-unknown-origin={branch.name}
-                    role="img"
-                    aria-label={`Fork point unknown for ${branch.name}`}
-                    className="pointer-events-none absolute z-20 grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line-strong bg-surface text-micro font-semibold text-faint"
-                    style={{ left: branch.unknownOriginX, top: branch.y }}
-                  >
-                    ?
-                  </span>
-                ))}
-              </>
+                  ?
+                </span>
+              ))
             ) : null}
 
             {layout.commits.map((commit) => (
@@ -837,6 +825,15 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             <span className="text-line-strong">·</span>
             <span>Click a branch to focus</span>
           </div>
+
+          {unknownBranches.length > 0 ? (
+            <div
+              data-unknown-origin-label
+              className="pointer-events-none absolute right-3 top-12 z-30 rounded-full border border-line bg-bg/85 px-2.5 py-1 text-label font-medium text-dim backdrop-blur"
+            >
+              Fork point unknown
+            </div>
+          ) : null}
 
           {selection ? (
             <div data-controls className="absolute left-1/2 top-3 z-30 -translate-x-1/2">
