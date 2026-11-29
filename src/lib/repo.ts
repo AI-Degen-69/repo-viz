@@ -29,6 +29,11 @@ export type RepoPullRequest = {
   labels: { name: string; color: string }[]
 }
 
+export type RepoMergedPullRequest = RepoPullRequest & {
+  mergedAt: string
+  mergeCommitSha: string
+}
+
 export type RepoLanguage = { name: string; bytes: number; percent: number }
 export type RepoContributor = { login: string; avatarUrl: string; contributions: number; url: string }
 export type RepoCommit = { sha: string; message: string; author: string; avatarUrl: string; date: string; url: string }
@@ -86,6 +91,7 @@ export type RepoModel = {
   cloneUrl: string
   branches: RepoBranch[]
   pullRequests: RepoPullRequest[]
+  mergedPullRequests?: RepoMergedPullRequest[]
   languages: RepoLanguage[]
   contributors: RepoContributor[]
   commits: RepoCommit[]
@@ -338,6 +344,24 @@ export const SAMPLE_REPO: RepoModel = {
       url: 'https://github.com/acme-labs/atlas/pull/119',
       comments: 4,
       labels: [],
+    },
+  ],
+  mergedPullRequests: [
+    {
+      number: 130,
+      title: 'Release 2.4',
+      author: 'nadia-k',
+      avatarUrl: '',
+      head: 'chore/release-2.4',
+      base: 'main',
+      draft: false,
+      createdAt: daysAgo(2),
+      updatedAt: daysAgo(0),
+      url: 'https://github.com/acme-labs/atlas/pull/130',
+      comments: 2,
+      labels: [{ name: 'release', color: '5319e7' }],
+      mergedAt: daysAgo(0),
+      mergeCommitSha: '9f2c1ab5d0e4b7a1c3f8e6d2',
     },
   ],
   languages: [

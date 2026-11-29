@@ -177,8 +177,46 @@ test('rejects anything that is not a GitHub repository link', async () => {
 })
 
 test('turns a pasted link into the map model', async () => {
+  const requested: string[] = []
+  const closedPulls = [
+    ...Array.from({ length: 22 }, (_, index) => {
+      const number = index + 1
+      return {
+        number,
+        title: `Merged work ${number}`,
+        user: { login: 'sam', avatar_url: '' },
+        head: { ref: `feat/${number}`, label: `octo:feat/${number}`, repo: { full_name: 'octo/hello' } },
+        base: { ref: 'main' },
+        draft: false,
+        created_at: '2026-11-20T10:00:00Z',
+        updated_at: '2026-11-25T10:00:00Z',
+        html_url: `https://github.com/octo/hello/pull/${number}`,
+        comments: 2,
+        labels: [],
+        merged_at: new Date(Date.UTC(2026, 10, number)).toISOString(),
+        merge_commit_sha: `merge-sha-${number}`,
+      }
+    }),
+    {
+      number: 23,
+      title: 'Work in progress',
+      user: { login: 'sam', avatar_url: '' },
+      head: { ref: 'feat/wip', label: 'octo:feat/wip', repo: { full_name: 'octo/hello' } },
+      base: { ref: 'main' },
+      draft: false,
+      created_at: '2026-11-20T10:00:00Z',
+      updated_at: '2026-11-25T10:00:00Z',
+      html_url: 'https://github.com/octo/hello/pull/23',
+      comments: 0,
+      labels: [],
+      merged_at: null,
+      merge_commit_sha: null,
+    },
+  ]
+
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input)
+    requested.push(url)
     if (url.endsWith('/repos/octo/hello')) {
       return json({
         name: 'hello',
@@ -210,7 +248,7 @@ test('turns a pasted link into the map model', async () => {
         { name: 'feat/x', commit: { sha: 'def5678abc' }, protected: false },
       ])
     }
-    if (url.includes('/pulls')) {
+    if (url.includes('/pulls?state=open')) {
       return json([
         {
           number: 7,
@@ -240,6 +278,7 @@ test('turns a pasted link into the map model', async () => {
         },
       ])
     }
+    if (url.includes('/pulls?state=closed')) return json(closedPulls)
     if (url.includes('/languages')) return json({ TypeScript: 80, CSS: 20 })
     if (url.includes('/contributors')) {
       return json([{ login: 'sam', avatar_url: '', contributions: 12, html_url: 'https://github.com/sam' }])
@@ -247,8 +286,8 @@ test('turns a pasted link into the map model', async () => {
     if (url.includes('/commits')) {
       return json([
         {
-          sha: 'abc1234def',
-          html_url: 'https://github.com/octo/hello/commit/abc1234def',
+          sha: 'merge-sha-8',
+          html_url: 'https://github.com/octo/hello/commit/merge-sha-8',
           commit: { message: 'Add a tree\n\nA longer body', author: { date: '2026-11-25T10:00:00Z' } },
           author: { login: 'sam', avatar_url: '' },
         },
@@ -267,6 +306,7 @@ test('turns a pasted link into the map model', async () => {
       defaultBranch: string
       branches: { name: string; isDefault: boolean; pullRequests: number[] }[]
       pullRequests: { number: number; author: string; head: string }[]
+      mergedPullRequests?: { number: number; mergedAt: string; mergeCommitSha: string }[]
       languages: { name: string; percent: number }[]
       commits: { message: string }[]
       commitActivity: number[]
@@ -285,6 +325,13 @@ test('turns a pasted link into the map model', async () => {
   expect(body.repo.branches.find((branch) => branch.name === 'feat/x')?.pullRequests).not.toContain(9)
   expect(body.repo.pullRequests.find((pull) => pull.number === 9)?.head).toBe('rae:feat/x')
   expect(body.repo.pullRequests.find((pull) => pull.number === 7)?.author).toBe('sam')
+  expect(body.repo.mergedPullRequests).toHaveLength(20)
+  expect(body.repo.mergedPullRequests?.[0]?.number).toBe(22)
+  expect(body.repo.mergedPullRequests?.[19]?.number).toBe(3)
+  expect(body.repo.mergedPullRequests?.[0]?.mergedAt).toBe('2026-11-22T00:00:00.000Z')
+  expect(body.repo.mergedPullRequests?.[0]?.mergeCommitSha).toBe('merge-sha-22')
+  expect(requested.some((url) => url.includes('/pulls?state=closed'))).toBe(true)
+  expect(requested.some((url) => url.includes('/commits?') && url.includes('per_page=40'))).toBe(true)
   expect(body.repo.languages[0]?.percent).toBe(80)
   expect(body.repo.commits[0]?.message).toBe('Add a tree')
   expect(body.repo.commitActivity).toEqual([3])
@@ -353,7 +400,9 @@ test('a list longer than the page cap is read to the cap and reported as a floor
   expect(body.repo.branches.length).toBe(500)
   expect(body.repo.pullRequests.length).toBe(500)
   expect(body.repo.truncated).toEqual({ branches: true, pullRequests: true })
-  expect(body.notice).toContain('Only the first 500 branches and open pull requests are read')
+  expect(body.notice).toContain(
+    'Only the first 500 branches and open pull requests and closed pull requests are read',
+  )
   expect(body.notice).toContain('floor rather than a total')
 
   const pageOf = (path: string) =>
@@ -361,7 +410,8 @@ test('a list longer than the page cap is read to the cap and reported as a floor
       .filter((url) => url.includes(path))
       .map((url) => new URL(url).searchParams.get('page'))
   expect(pageOf('/branches')).toEqual(['1', '2', '3', '4', '5'])
-  expect(pageOf('/pulls')).toEqual(['1', '2', '3', '4', '5'])
+  expect(pageOf('/pulls?state=open')).toEqual(['1', '2', '3', '4', '5'])
+  expect(pageOf('/pulls?state=closed')).toEqual(['1', '2', '3', '4', '5'])
 })
 
 test('a list that ends before the page cap is not marked as a floor', async () => {
@@ -395,6 +445,25 @@ test('a list that ends before the page cap is not marked as a floor', async () =
   }
   expect(body.repo.truncated).toBeUndefined()
   expect(body.notice).toBeNull()
+})
+
+test('reports when merged pull-request data is unavailable', async () => {
+  installPermalinkMock('A closed pull-request API failure', 'closed-failure')
+  const mockedFetch = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
+    String(input).includes('/pulls?state=closed')
+      ? json({ message: 'Forbidden' }, 403)
+      : mockedFetch(input, init)) as typeof fetch
+
+  const response = await call('https://github.com/octo/closed-failure')
+  const body = (await response.json()) as {
+    repo: { mergedPullRequests?: unknown[] }
+    notice: string | null
+  }
+
+  expect(response.status).toBe(200)
+  expect(body.repo.mergedPullRequests).toEqual([])
+  expect(body.notice).toContain('Some GitHub data did not answer.')
 })
 
 // A capped list is a floor, and the share card and the map are two surfaces of

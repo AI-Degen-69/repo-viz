@@ -14,18 +14,26 @@ import {
   Maximize2,
   MessageSquare,
   Minus,
+  Pause,
   Plus,
+  Play,
   RotateCcw,
   X,
 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { getBranchColor } from '@/lib/branch-color'
 import { cn } from '@/lib/utils'
 import { counted, timeAgo, type RepoModel, type RepoPullRequest } from '../lib/repo'
+import { handleTopologyWheel } from '../lib/topology-wheel'
 import {
   branchUrl,
   layoutTopology,
+  REMOTE_HEAD_CARD_HEIGHT,
+  REMOTE_HEAD_CARD_WIDTH,
+  REMOTE_HEAD_NODE_CLEARANCE,
+  REMOTE_HEAD_SPINE_GAP,
   type TopologyBranchNode,
   type TopologyCommitNode,
   type TopologyLayout,
@@ -48,7 +56,23 @@ type HoverProps = {
 const MIN_ZOOM = 0.06
 const MAX_ZOOM = 2.6
 const PANEL_WIDTH = 352
+const MOTION_STORAGE_KEY = 'repo-viz:topology-motion'
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
+
+type MotionPreference = { enabled: boolean; storageWarning: boolean }
+
+function readMotionPreference(): MotionPreference {
+  if (typeof window === 'undefined') return { enabled: true, storageWarning: false }
+  try {
+    return {
+      enabled: window.localStorage.getItem(MOTION_STORAGE_KEY) !== 'off',
+      storageWarning: false,
+    }
+  } catch {
+    return { enabled: true, storageWarning: true }
+  }
+}
 
 type TopologyCanvasProps = {
   repo: RepoModel
@@ -62,6 +86,15 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   const [expanded, setExpanded] = useState(false)
   const layout = useMemo(() => layoutTopology(repo, { expanded }), [repo, expanded])
   const pullsByNumber = useMemo(() => new Map(layout.pulls.map((pull) => [pull.number, pull])), [layout])
+  const checkoutsByBranch = useMemo(() => {
+    const byBranch = new Map<string, TopologyCheckout>()
+    for (const checkout of layout.checkouts) {
+      if (checkout.branch !== null && checkout.side !== 0) {
+        byBranch.set(checkout.branch, checkout)
+      }
+    }
+    return byBranch
+  }, [layout])
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<View>({ x: 0, y: 0, k: 1 })
@@ -73,12 +106,51 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [selection, setSelection] = useState<TopologySelection | null>(null)
   const [tip, setTip] = useState<Tip | null>(null)
+  const [motionState, setMotionState] = useState(readMotionPreference)
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(REDUCED_MOTION_QUERY).matches,
+  )
+  const motionPreference = motionState.enabled
+  const motionActive = motionPreference && !prefersReducedMotion
+  const motionNotices = [
+    ...(prefersReducedMotion ? ['Paused by your system reduced-motion setting.'] : []),
+    ...(motionState.storageWarning ? ['The motion preference could not be saved or restored.'] : []),
+  ].join(' ')
+  const motionActiveRef = useRef(motionActive)
 
   const applyView = useCallback((next: View, animate: boolean) => {
     viewRef.current = next
-    setAnimated(animate)
+    setAnimated(animate && motionActiveRef.current)
     setView(next)
   }, [])
+
+  const toggleMotion = useCallback(() => {
+    const enabled = !motionState.enabled
+    let storageWarning = false
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(MOTION_STORAGE_KEY, enabled ? 'on' : 'off')
+      } catch {
+        storageWarning = true
+      }
+    }
+    motionActiveRef.current = enabled && !prefersReducedMotion
+    if (!motionActiveRef.current) setAnimated(false)
+    setMotionState({ enabled, storageWarning })
+  }, [motionState.enabled, prefersReducedMotion])
+
+  useEffect(() => {
+    const query = window.matchMedia(REDUCED_MOTION_QUERY)
+    const updatePreference = (reduced: boolean) => {
+      setPrefersReducedMotion(reduced)
+      motionActiveRef.current = motionPreference && !reduced
+      if (!motionActiveRef.current) setAnimated(false)
+    }
+    const onChange = (event: MediaQueryListEvent) => updatePreference(event.matches)
+    updatePreference(query.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [motionPreference])
 
   // Every node, edge and the whole timeline inside the viewport — the true
   // birds-eye view, however far out that has to go.
@@ -182,21 +254,31 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
     resetView(false)
   }, [resetView])
 
-  // Wheel zoom anchored under the cursor. React's onWheel is passive, so the
-  // listener is attached directly so the page does not scroll instead.
+  // Ctrl+wheel zooms under the cursor; ordinary wheel events scroll the page.
   useEffect(() => {
     const element = viewportRef.current
     if (!element) return
     const onWheel = (event: WheelEvent) => {
-      event.preventDefault()
-      const rect = element.getBoundingClientRect()
-      const sx = event.clientX - rect.left
-      const sy = event.clientY - rect.top
-      const current = viewRef.current
-      const k = clampZoom(current.k * Math.exp(-event.deltaY * 0.0016))
-      const px = (sx - current.x) / current.k
-      const py = (sy - current.y) / current.k
-      applyView({ k, x: sx - px * k, y: sy - py * k }, false)
+      handleTopologyWheel(
+        event,
+        element.getBoundingClientRect(),
+        viewRef.current,
+        clampZoom,
+        (next) => applyView(next, false),
+        (wheelEvent) => {
+          const multiplier =
+            wheelEvent.deltaMode === WheelEvent.DOM_DELTA_LINE
+              ? 16
+              : wheelEvent.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                ? window.innerHeight
+                : 1
+          window.scrollBy({
+            left: wheelEvent.deltaX * multiplier,
+            top: wheelEvent.deltaY * multiplier,
+            behavior: 'instant',
+          })
+        },
+      )
     }
     element.addEventListener('wheel', onWheel, { passive: false })
     return () => element.removeEventListener('wheel', onWheel)
@@ -247,6 +329,12 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
       : null
   const selectedCommit =
     selection?.kind === 'commit' ? (layout.commits.find((commit) => commit.sha === selection.sha) ?? null) : null
+  const selectedMergedPull = selectedCommit
+    ? layout.mergedPulls.find((pull) => pull.mergeCommitSha === selectedCommit.sha)
+    : null
+  const selectedMergedEdge = selectedMergedPull
+    ? layout.mergedPullEdges.find((edge) => edge.number === selectedMergedPull.number)
+    : null
 
   const highlightedBranch = selectedBranch?.name ?? selectedPullNode?.branch ?? null
   const highlightedPull = selectedPull?.number ?? null
@@ -312,13 +400,6 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   const localOnly = Boolean(repo.local) && !live
   const sourceLabel = localOnly ? 'Local snapshot' : live ? 'Live from GitHub' : 'Sample data'
   const identity = repo.local?.root ?? `github.com/${repo.fullName}`
-  const hereLabel = selectedBranch
-    ? selectedBranch.name
-    : selectedPullNode
-      ? `PR #${selectedPullNode.number}`
-      : selectedCommit
-        ? `commit ${selectedCommit.short}`
-        : `${layout.defaultBranch} HEAD`
 
   return (
     <section id="topology" className="relative mt-4 scroll-mt-20">
@@ -344,11 +425,9 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             {counted(layout.counts.pulls, repo.truncated?.pullRequests, 'open PR', 'open PRs')}
             {layout.hiddenBranches > 0 ? ` · ${layout.branches.length} drawn` : ''}
           </span>
-          <span className="ml-auto flex items-center gap-1.5 text-label text-faint">
-            <MapPin className="size-3 text-brand" />
-            You are here: <span className="text-dim">{hereLabel}</span>
-            {live && fetchedAt ? <span className="hidden text-faint sm:inline">· read {timeAgo(fetchedAt)}</span> : null}
-          </span>
+          {live && fetchedAt ? (
+            <span className="ml-auto hidden text-label text-faint sm:inline">· read {timeAgo(fetchedAt)}</span>
+          ) : null}
         </div>
 
         <div
@@ -366,6 +445,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
           className={cn(
             'relative h-[calc(100dvh-270px)] max-h-[860px] min-h-[520px] w-full select-none overflow-hidden bg-[#0a0807]',
             dragging ? 'cursor-grabbing' : 'cursor-grab',
+            motionActive && 'topology-motion-on',
           )}
           style={{ touchAction: 'none' }}
         >
@@ -409,6 +489,33 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 <marker id="topo-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
                   <path d="M0,0 L7,4 L0,8 Z" fill="rgb(255 181 71 / 0.75)" />
                 </marker>
+                <marker
+                  id="topo-merged-arrow"
+                  viewBox="0 0 8 8"
+                  refX="7"
+                  refY="4"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto"
+                >
+                  <path d="M0,0 L7,4 L0,8 Z" fill="#8ee0c4" />
+                </marker>
+                {layout.branchEdges.map((edge, index) =>
+                  edge.dashed ? null : (
+                    <marker
+                      key={`branch-arrow:${edge.branch}`}
+                      id={`topo-branch-arrow-${index}`}
+                      viewBox="0 0 8 8"
+                      refX="7"
+                      refY="4"
+                      markerWidth="7"
+                      markerHeight="7"
+                      orient="auto"
+                    >
+                      <path d="M0,0 L7,4 L0,8 Z" fill={getBranchColor(edge.branch, layout.defaultBranch)} />
+                    </marker>
+                  ),
+                )}
               </defs>
 
               {/* The central spine: the default branch, flowing left to right. */}
@@ -441,27 +548,50 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 strokeWidth={2.6}
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
+                data-flow="timeline"
+                markerEnd="url(#topo-arrow)"
               />
+              {motionActive ? (
+                <FlowMarker
+                  flow="timeline"
+                  d={`M ${layout.startX} ${layout.spineY} L ${layout.endX} ${layout.spineY}`}
+                  color="#fff1d2"
+                />
+              ) : null}
 
               {/* Branch paths, then their pull-request links back to the target. */}
-              {layout.branchEdges.map((edge) => {
+              {layout.branchEdges.map((edge, index) => {
                 const active = edge.branch === focusBranch
                 const muted = Boolean(focusBranch) && !active
                 return (
                   <path
                     key={edge.id}
+                    data-flow={`branch:${edge.branch}`}
+                    className={edge.dashed ? 'flow-static' : undefined}
                     d={edge.d}
                     fill="none"
-                    stroke={
-                      active ? 'rgb(255 122 69 / 0.9)' : muted ? 'rgb(255 236 224 / 0.05)' : 'rgb(255 236 224 / 0.17)'
-                    }
+                    stroke={getBranchColor(edge.branch, layout.defaultBranch)}
+                    opacity={active ? 0.9 : muted ? 0.14 : 0.4}
                     strokeWidth={active ? 2 : 1}
                     strokeDasharray={edge.dashed ? '3 7' : undefined}
                     strokeLinecap="round"
                     vectorEffect="non-scaling-stroke"
+                    markerEnd={!edge.dashed ? `url(#topo-branch-arrow-${index})` : undefined}
                   />
                 )
               })}
+              {motionActive
+                ? layout.branchEdges
+                    .filter((edge) => !edge.dashed && edge.branch === focusBranch)
+                    .map((edge) => (
+                      <FlowMarker
+                        key={`flow-marker:${edge.branch}`}
+                        flow={`branch:${edge.branch}`}
+                        d={edge.d}
+                        color={getBranchColor(edge.branch, layout.defaultBranch)}
+                      />
+                    ))
+                : null}
 
               {layout.pullEdges.map((edge) => {
                 const active = focusPull === edge.number
@@ -469,6 +599,8 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 return (
                   <path
                     key={edge.id}
+                    data-flow={`open-pull:${edge.number}`}
+                    className="flow-static"
                     d={edge.d}
                     fill="none"
                     stroke={
@@ -483,12 +615,33 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 )
               })}
 
+              {layout.mergedPullEdges.map((edge) => (
+                <path
+                  key={edge.id}
+                  data-flow={`merged-pull:${edge.number}`}
+                  d={edge.d}
+                  fill="none"
+                  stroke="#8ee0c4"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                  markerEnd="url(#topo-merged-arrow)"
+                />
+              ))}
+              {motionActive && selectedMergedEdge ? (
+                <FlowMarker
+                  flow={`merged-pull:${selectedMergedEdge.number}`}
+                  d={selectedMergedEdge.d}
+                  color="#8ee0c4"
+                />
+              ) : null}
+
               {/* Dashed connector between the remote HEAD card and the head node. */}
               <line
                 x1={layout.head.x}
-                y1={layout.spineY - 46}
+                y1={layout.spineY - REMOTE_HEAD_SPINE_GAP}
                 x2={layout.head.x}
-                y2={layout.spineY - 12}
+                y2={layout.spineY - REMOTE_HEAD_NODE_CLEARANCE}
                 stroke="rgb(255 122 69 / 0.35)"
                 strokeDasharray="3 3"
               />
@@ -531,8 +684,14 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
             {/* Remote HEAD: the latest known commit on the default branch. */}
             {showLabels ? (
             <div
-              className="absolute z-20 w-[248px] rounded-[14px] border border-brand/25 bg-surface/95 p-2.5 backdrop-blur-sm"
-              style={{ left: layout.endX - 248, top: layout.spineY - 132 }}
+              className="absolute z-20 rounded-[14px] border border-brand/25 bg-surface/95 p-2.5 backdrop-blur-sm"
+              style={{
+                left: layout.head.x,
+                top: layout.spineY - REMOTE_HEAD_SPINE_GAP,
+                width: REMOTE_HEAD_CARD_WIDTH,
+                minHeight: REMOTE_HEAD_CARD_HEIGHT,
+                transform: 'translate(-50%, -100%)',
+              }}
             >
               <p className="flex items-center gap-1 text-micro uppercase tracking-[0.16em] text-brand">
                 <MapPin className="size-2.5" />
@@ -565,27 +724,49 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 key={commit.id}
                 commit={commit}
                 showLabel={showLabels}
+                motionActive={motionActive}
                 selected={selection?.kind === 'commit' && selection.sha === commit.sha}
-                onSelect={() => setSelection({ kind: 'commit', sha: commit.sha })}
+                onSelect={() => select({ kind: 'commit', sha: commit.sha })}
                 hoverProps={hovering(commit.id)}
               />
+            ))}
+
+            {layout.mergedPulls.map((pull) => (
+              <span
+                key={pull.id}
+                className="absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#8ee0c4]/35 bg-surface px-2 py-0.5 font-mono text-caption text-[#8ee0c4]"
+                style={{ left: pull.x, top: pull.y }}
+              >
+                Merged PR #{pull.number}
+              </span>
             ))}
 
             {layout.branches.map((branch) => (
               <BranchNode
                 key={branch.id}
                 branch={branch}
+                color={getBranchColor(branch.name, layout.defaultBranch)}
+                checkout={checkoutsByBranch.get(branch.name)}
                 showLabel={showLabels}
+                motionActive={motionActive}
                 selected={highlightedBranch === branch.name}
+                pulseSelected={selection?.kind === 'branch' && selection.name === branch.name}
                 muted={Boolean(highlightedBranch) && highlightedBranch !== branch.name}
                 onSelect={() => select({ kind: 'branch', name: branch.name })}
                 hoverProps={hovering(branch.id)}
               />
             ))}
 
-            {layout.checkouts.map((checkout) => (
-              <CheckoutMarker key={checkout.id} checkout={checkout} showLabel={showLabels} />
-            ))}
+            {layout.checkouts
+              .filter((checkout) => checkout.side === 0)
+              .map((checkout) => (
+                <CheckoutMarker
+                  key={checkout.id}
+                  checkout={checkout}
+                  defaultBranch={layout.defaultBranch}
+                  showLabel={showLabels}
+                />
+              ))}
 
             {layout.pulls.map((pull) => {
               const branchNode = pull.branch
@@ -598,6 +779,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                   pull={pull}
                   extra={extra}
                   showLabel={showLabels}
+                  motionActive={motionActive}
                   selected={highlightedPull === pull.number}
                   muted={Boolean(highlightedPull) && highlightedPull !== pull.number}
                   onSelect={() => select({ kind: 'pull', number: pull.number })}
@@ -605,30 +787,6 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 />
               )
             })}
-
-            <HereMarker
-              x={
-                selectedBranch
-                  ? selectedBranch.headX
-                  : selectedPullNode
-                    ? selectedPullNode.x
-                    : selectedCommit
-                      ? selectedCommit.x
-                      : layout.head.x
-              }
-              y={
-                selectedBranch
-                  ? selectedBranch.y
-                  : selectedPullNode
-                    ? selectedPullNode.y
-                    : selectedCommit
-                      ? selectedCommit.y
-                      : layout.head.y
-              }
-              side={selectedBranch ? selectedBranch.side : 0}
-              label={hereLabel}
-              showLabel={showLabels}
-            />
 
             {!layout.historyKnown ? (
               <div
@@ -645,7 +803,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
           <div className="pointer-events-none absolute left-3 top-3 z-20 hidden items-center gap-2 rounded-full border border-line bg-bg/70 px-2.5 py-1 text-caption text-faint backdrop-blur sm:flex">
             <span>Drag to pan</span>
             <span className="text-line-strong">·</span>
-            <span>Scroll to zoom</span>
+            <span>Ctrl + scroll to zoom</span>
             <span className="text-line-strong">·</span>
             <span>Click a branch to focus</span>
           </div>
@@ -695,28 +853,58 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
 
           <div
             data-controls
-            className="absolute bottom-3 right-3 z-20 flex items-center gap-0.5 rounded-[12px] border border-line bg-surface/85 p-1 backdrop-blur"
+            className="absolute bottom-3 right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-1"
           >
-            <IconButton label="Zoom out" onClick={() => zoomBy(1 / 1.3)}>
-              <Minus />
-            </IconButton>
-            <span className="w-9 text-center font-mono text-caption text-faint">{Math.round(view.k * 100)}%</span>
-            <IconButton label="Zoom in" onClick={() => zoomBy(1.3)}>
-              <Plus />
-            </IconButton>
-            <span className="mx-1 h-4 w-px bg-line" />
-            <IconButton label="Fit the whole topology" onClick={() => fitAll(true)}>
-              <Maximize2 />
-            </IconButton>
-            <IconButton
-              label="Reset position"
-              onClick={() => {
-                setSelection(null)
-                resetView(true)
-              }}
+            <span
+              role="status"
+              className={cn(
+                'max-w-full rounded-[8px] border border-line bg-surface/90 px-2 py-1 text-right text-caption text-faint',
+                !motionNotices && 'sr-only',
+              )}
             >
-              <RotateCcw />
-            </IconButton>
+              {motionNotices}
+            </span>
+            <div className="flex items-center gap-0.5 rounded-[12px] border border-line bg-surface/85 p-1 backdrop-blur">
+              <button
+                type="button"
+                aria-label="Topology motion"
+                aria-pressed={motionPreference}
+                data-motion={motionActive ? 'on' : 'off'}
+                onClick={toggleMotion}
+                className={cn(
+                  'flex min-h-7 items-center gap-1.5 rounded-[8px] px-2 text-label transition-colors hover:bg-white/[0.06] hover:text-fg',
+                  motionActive ? 'text-brand-2' : 'text-dim',
+                )}
+              >
+                {motionActive ? (
+                  <Pause className="size-3" aria-hidden="true" />
+                ) : (
+                  <Play className="size-3" aria-hidden="true" />
+                )}
+                <span>Motion</span>
+              </button>
+              <span className="mx-1 h-4 w-px bg-line" />
+              <IconButton label="Zoom out" onClick={() => zoomBy(1 / 1.3)}>
+                <Minus />
+              </IconButton>
+              <span className="w-9 text-center font-mono text-caption text-faint">{Math.round(view.k * 100)}%</span>
+              <IconButton label="Zoom in" onClick={() => zoomBy(1.3)}>
+                <Plus />
+              </IconButton>
+              <span className="mx-1 h-4 w-px bg-line" />
+              <IconButton label="Fit the whole topology" onClick={() => fitAll(true)}>
+                <Maximize2 />
+              </IconButton>
+              <IconButton
+                label="Reset position"
+                onClick={() => {
+                  setSelection(null)
+                  resetView(true)
+                }}
+              >
+                <RotateCcw />
+              </IconButton>
+            </div>
           </div>
 
           {tip ? <Tooltip tip={tip} layout={layout} width={size.width} height={size.height} /> : null}
@@ -748,9 +936,12 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
           </span>
           <span className="hidden sm:inline">
             {repo.local
-              ? 'Remote HEAD, viewing position and LOCAL CHECKOUT are three different things.'
-              : 'YOU ARE HERE marks what you are viewing, not your local checkout.'}
+              ? 'Remote HEAD, selected position and LOCAL CHECKOUT are three different things.'
+              : 'Selection shows what you are viewing, not your local checkout.'}
           </span>
+          {layout.unplacedMergedPulls > 0 ? (
+            <span>Recent merged PRs without a visible merge commit are not drawn.</span>
+          ) : null}
           <span className="ml-auto flex items-center gap-1">
             <Lock className="size-2.5" /> Read-only
           </span>
@@ -760,15 +951,25 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   )
 }
 
+function FlowMarker({ flow, d, color }: { flow: string; d: string; color: string }) {
+  return (
+    <circle data-flow-marker={flow} r={2.5} fill={color} pointerEvents="none" aria-hidden="true">
+      <animateMotion path={d} dur="1.6s" repeatCount="1" fill="freeze" />
+    </circle>
+  )
+}
+
 function CommitNode({
   commit,
   showLabel,
+  motionActive,
   selected,
   onSelect,
   hoverProps,
 }: {
   commit: TopologyCommitNode
   showLabel: boolean
+  motionActive: boolean
   selected: boolean
   onSelect: () => void
   hoverProps: HoverProps
@@ -787,12 +988,14 @@ function CommitNode({
         <span
           className={cn(
             'round block rounded-full transition-transform',
+            motionActive && selected && 'selection-halo',
             commit.isHead
               ? 'size-[11px] border-2 border-brand bg-brand/60 shadow-[0_0_0_5px_rgb(255_122_69/0.14)]'
               : selected
                 ? 'size-[9px] border-2 border-brand-2 bg-brand-2/60'
                 : 'size-[7px] border border-line-strong bg-[#0a0807] hover:border-brand-2 hover:bg-brand-2/40',
           )}
+          style={{ color: commit.isHead ? 'var(--color-brand)' : 'var(--color-brand-2)' }}
         />
       </button>
       {showLabel ? (
@@ -813,15 +1016,23 @@ function CommitNode({
 
 function BranchNode({
   branch,
+  color,
+  checkout,
   showLabel,
+  motionActive,
   selected,
+  pulseSelected,
   muted,
   onSelect,
   hoverProps,
 }: {
   branch: TopologyBranchNode
+  color: string
+  checkout: TopologyCheckout | undefined
   showLabel: boolean
+  motionActive: boolean
   selected: boolean
+  pulseSelected: boolean
   muted: boolean
   onSelect: () => void
   hoverProps: HoverProps
@@ -832,7 +1043,7 @@ function BranchNode({
       data-node
       {...hoverProps}
       onClick={onSelect}
-      aria-label={`Branch ${branch.name}`}
+      aria-label={`Branch ${branch.name}${checkout ? ', Local checkout' : ''}`}
       title={`${branch.name}\n${branch.exact ? 'Fork point: exact' : 'Fork point: approximate'}`}
       className={cn(
         'absolute z-20 flex -translate-y-1/2 items-center gap-2 text-left transition-opacity',
@@ -843,24 +1054,38 @@ function BranchNode({
       <span
         className={cn(
           'round -ml-1.5 size-[13px] shrink-0 rounded-full border-2 transition-shadow',
+          motionActive && pulseSelected && 'selection-halo',
           selected && 'shadow-[0_0_0_6px_rgb(255_122_69/0.16)]',
           branch.state === 'idle'
-            ? 'border-line-strong bg-[#0a0807]'
+            ? 'bg-[#0a0807]'
             : branch.state === 'draft'
-              ? 'border-dashed border-brand-2/80 bg-brand-2/20'
-              : 'border-brand-2 bg-brand-2/35',
+              ? 'border-dashed bg-brand-2/20'
+              : 'bg-brand-2/35',
         )}
+        style={{ borderColor: color, color }}
       />
-      <span className={cn('min-w-0', !showLabel && 'hidden')}>
-        <span
-          className={cn(
-            'block max-w-[252px] truncate font-mono text-label leading-tight',
-            selected ? 'text-brand' : branch.stale ? 'text-faint' : 'text-fg/90',
-          )}
-        >
-          {branch.name}
+      <span className={cn('block min-w-0 max-w-[268px]', !showLabel && 'hidden')}>
+        <span className="flex flex-wrap items-center gap-1">
+          <span
+            className={cn(
+              'max-w-[252px] truncate font-mono text-label leading-tight',
+              selected && 'font-semibold',
+            )}
+            style={{ color }}
+          >
+            {branch.name}
+          </span>
+          {checkout ? (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border bg-[#8ee0c4]/10 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-[0.12em]"
+              style={{ borderColor: color, color }}
+            >
+              <FolderGit2 className="size-2.5" />
+              Local checkout
+            </span>
+          ) : null}
         </span>
-        <span className="mt-0.5 flex items-center gap-1 text-micro leading-tight text-faint">
+        <span className="mt-0.5 flex max-w-[268px] flex-wrap items-center gap-1 text-micro leading-tight text-faint">
           <span className="font-mono">{branch.short}</span>
           {branch.protected ? <Lock className="size-2.5" aria-label="protected" /> : null}
           {branch.state === 'idle' ? <span>· no open PR</span> : null}
@@ -871,6 +1096,14 @@ function BranchNode({
           ) : null}
           {branch.local && !branch.upstream ? <span className="text-faint/70">· local only</span> : null}
           {!branch.exact ? <span className="text-faint/70">· approx</span> : null}
+          {checkout && checkout.dirty > 0 ? (
+            <span className="text-[#8ee0c4]">
+              · {checkout.dirty} file{checkout.dirty === 1 ? '' : 's'}
+            </span>
+          ) : null}
+          {checkout && checkout.worktrees > 1 ? (
+            <span className="text-[#8ee0c4]">· {checkout.worktrees} worktrees</span>
+          ) : null}
         </span>
         <span className="sr-only">
           {branch.prNumbers.length > 0
@@ -887,6 +1120,7 @@ function PullMarker({
   pull,
   extra,
   showLabel,
+  motionActive,
   selected,
   muted,
   onSelect,
@@ -895,6 +1129,7 @@ function PullMarker({
   pull: TopologyPullNode
   extra: number
   showLabel: boolean
+  motionActive: boolean
   selected: boolean
   muted: boolean
   onSelect: () => void
@@ -909,6 +1144,7 @@ function PullMarker({
       aria-label={`Pull request ${pull.number}: ${pull.pr.title}`}
       className={cn(
         'absolute z-20 flex -translate-y-1/2 items-center gap-1 rounded-full border px-1.5 py-[2px] font-mono text-caption backdrop-blur-sm transition-all',
+        motionActive && selected && 'selection-halo',
         muted ? 'opacity-40' : 'opacity-100',
         selected
           ? 'border-brand-2 bg-brand-2/25 text-brand-2 shadow-[0_0_0_4px_rgb(255_181_71/0.12)]'
@@ -934,9 +1170,18 @@ function PullMarker({
 
 // A marker that only exists when a snapshot was loaded. It is deliberately a
 // different shape and colour from the remote HEAD card and YOU ARE HERE.
-function CheckoutMarker({ checkout, showLabel }: { checkout: TopologyCheckout; showLabel: boolean }) {
+function CheckoutMarker({
+  checkout,
+  defaultBranch,
+  showLabel,
+}: {
+  checkout: TopologyCheckout
+  defaultBranch: string
+  showLabel: boolean
+}) {
   if (!showLabel) return null
   const offset = checkout.side === -1 ? -34 : checkout.side === 1 ? 34 : 34
+  const color = checkout.branch === null ? null : getBranchColor(checkout.branch, defaultBranch)
   return (
     <div
       className="pointer-events-none absolute z-30"
@@ -947,53 +1192,24 @@ function CheckoutMarker({ checkout, showLabel }: { checkout: TopologyCheckout; s
       }}
     >
       <span className="flex flex-col items-center gap-0.5">
-        <span className="flex items-center gap-1 rounded-[6px] border border-[#8ee0c4]/45 bg-[#8ee0c4]/10 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-[0.12em] text-[#8ee0c4]">
+        <span
+          className={cn(
+            'flex items-center gap-1 rounded-[6px] border bg-[#8ee0c4]/10 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-[0.12em]',
+            color === null && 'border-[#8ee0c4]/45 text-[#8ee0c4]',
+          )}
+          style={color === null ? undefined : { borderColor: color, color }}
+        >
           <FolderGit2 className="size-2.5" /> Local checkout
         </span>
-        <span className="max-w-[210px] truncate font-mono text-micro text-[#8ee0c4]/80">
+        <span
+          className={cn('max-w-[210px] truncate font-mono text-micro', color === null && 'text-[#8ee0c4]/80')}
+          style={color === null ? undefined : { color }}
+        >
           {checkout.branch ?? 'detached HEAD'}
           {checkout.ahead > 0 ? ` · ${checkout.ahead} unpushed` : ''}
           {checkout.dirty > 0 ? ` · ${checkout.dirty} file${checkout.dirty === 1 ? '' : 's'}` : ''}
           {checkout.worktrees > 1 ? ` · ${checkout.worktrees} worktrees` : ''}
         </span>
-      </span>
-    </div>
-  )
-}
-
-function HereMarker({
-  x,
-  y,
-  side,
-  label,
-  showLabel,
-}: {
-  x: number
-  y: number
-  side: -1 | 0 | 1
-  label: string
-  showLabel: boolean
-}) {
-  return (
-    <div
-      className="absolute z-30"
-      style={{
-        left: x,
-        // Grow away from the spine on a branch, so the marker never covers the
-        // pull-request chips that sit on the spine side of the branch.
-        top: side === -1 ? y - 30 : side === 1 ? y + 30 : y + 46,
-        transform: side === -1 ? 'translate(-50%,-100%)' : 'translate(-50%,0)',
-      }}
-      title="You are viewing this position. It is not your local checkout."
-    >
-      <span className="flex flex-col items-center">
-        <span className="flex items-center gap-1 rounded-full border border-brand/40 bg-brand/15 px-2 py-0.5 text-micro font-semibold uppercase tracking-[0.14em] text-brand">
-          <MapPin className="size-2.5" />
-          You are here
-        </span>
-        {showLabel ? (
-          <span className="mt-0.5 max-w-[170px] truncate font-mono text-micro text-faint">{label}</span>
-        ) : null}
       </span>
     </div>
   )

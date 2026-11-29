@@ -10,7 +10,7 @@
 //    is drawn with a dashed connector and an "approx" label. GitHub's branch
 //    list does not include a merge-base, so inventing one would be a lie.
 
-import type { RepoModel, RepoPullRequest } from './repo'
+import type { RepoMergedPullRequest, RepoModel, RepoPullRequest } from './repo'
 
 export type TopologySelection =
   | { kind: 'branch'; name: string }
@@ -70,12 +70,25 @@ export type TopologyPullNode = {
   target: TopologyPullTarget
 }
 
+export type TopologyMergedPullNode = {
+  id: string
+  number: number
+  pr: RepoMergedPullRequest
+  x: number
+  y: number
+  mergeCommitSha: string
+}
+
 export type TopologyEdge = {
   id: string
   d: string
   dashed: boolean
   branch?: string
   number?: number
+}
+
+export type TopologyBranchEdge = Omit<TopologyEdge, 'branch'> & {
+  branch: string
 }
 
 export type TopologyHead = {
@@ -113,8 +126,11 @@ export type TopologyLayout = {
   commits: TopologyCommitNode[]
   branches: TopologyBranchNode[]
   pulls: TopologyPullNode[]
-  branchEdges: TopologyEdge[]
+  mergedPulls: TopologyMergedPullNode[]
+  branchEdges: TopologyBranchEdge[]
   pullEdges: TopologyEdge[]
+  mergedPullEdges: TopologyEdge[]
+  unplacedMergedPulls: number
   checkouts: TopologyCheckout[]
   historyKnown: boolean
   // True when the repository holds more branches than the readable subset.
@@ -140,7 +156,12 @@ const LANE_OFFSET = 120
 const BRANCH_RUN = 236
 const COMMIT_GAP = 138
 const TIMELINE_START = 224
-const RIGHT_ROOM = 120
+export const REMOTE_HEAD_CARD_WIDTH = 248
+export const REMOTE_HEAD_CARD_HEIGHT = 144
+export const REMOTE_HEAD_SPINE_GAP = 46
+export const REMOTE_HEAD_NODE_CLEARANCE = 12
+export const REMOTE_HEAD_CARD_RIGHT_ROOM = 140
+const RIGHT_ROOM = REMOTE_HEAD_CARD_RIGHT_ROOM
 const VISIBLE_BRANCHES = 18
 const DENSE_AFTER = 12
 const MAX_PULL_MARKERS = 2
@@ -165,6 +186,52 @@ function pullPath(fromX: number, fromY: number, toX: number, toY: number): strin
 // longest visible name keeps labels inside the canvas instead of clipping.
 function labelRoom(name: string): number {
   return Math.min(268, 78 + name.length * 6.3)
+}
+
+type BranchPlacement = {
+  branch: RepoModel['branches'][number]
+  forkX: number
+  headX: number
+  side: -1 | 1
+  lane: number
+}
+
+function assignBranchPlacements(
+  visible: RepoModel['branches'],
+  commitBySha: Map<string, TopologyCommitNode>,
+  startX: number,
+  headX: number,
+  span: number,
+  laneGap: number,
+): BranchPlacement[] {
+  const laneCounts: Record<-1 | 1, number> = { [-1]: 0, [1]: 0 }
+  const cardLeft = headX - REMOTE_HEAD_CARD_WIDTH / 2
+  const cardRight = headX + REMOTE_HEAD_CARD_WIDTH / 2
+  const cardTop = -(REMOTE_HEAD_CARD_HEIGHT + REMOTE_HEAD_SPINE_GAP)
+  const cardBottom = -REMOTE_HEAD_SPINE_GAP
+
+  return visible.map((branch, index) => {
+    const match = branch.sha ? commitBySha.get(branch.sha) : undefined
+    const fraction = visible.length <= 1 ? 0.8 : 0.86 - (0.56 * index) / (visible.length - 1)
+    const forkX = match ? match.x : Math.round(startX + fraction * span)
+    const headX = Math.max(forkX + BRANCH_RUN, startX + 150)
+    let side: -1 | 1 = index % 2 === 0 ? -1 : 1
+    let lane = laneCounts[side] + 1
+    const branchY = -(LANE_OFFSET + (lane - 1) * laneGap)
+    const labelLeft = headX - 6
+    const labelRight = headX + labelRoom(branch.name) + 22
+    const overlapsCard =
+      labelLeft < cardRight &&
+      labelRight > cardLeft &&
+      branchY + 22 > cardTop &&
+      branchY - 22 < cardBottom
+
+    if (side === -1 && overlapsCard) side = 1
+    lane = laneCounts[side] + 1
+    laneCounts[side] = lane
+
+    return { branch, forkX, headX, side, lane }
+  })
 }
 
 const normalizeHead = (head: string) => (head.includes(':') ? head.slice(head.indexOf(':') + 1) : head)
@@ -201,6 +268,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
   }))
 
   const commitBySha = new Map(commits.map((commit) => [commit.sha, commit]))
+  const headX = (headCommit ? commitBySha.get(headCommit.sha)?.x : undefined) ?? endX
 
   // Order branches by activity first so the readable subset is the useful one.
   const activity = (branch: { pullRequests: number[] }): number => {
@@ -227,26 +295,50 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
   const hidden = othersAll.slice(limit)
   const hiddenPulls = hidden.reduce((total, branch) => total + branch.pullRequests.length, 0)
 
-  const rowsPerSide = Math.max(Math.ceil(visible.length / 2), 1)
-  const laneGap = rowsPerSide > DENSE_AFTER ? LANE_DENSE : LANE_ROOMY
-  const room = visible.length === 0 ? 0 : LANE_OFFSET + (rowsPerSide - 1) * laneGap
+  const plannedRowsPerSide = Math.max(Math.ceil(visible.length / 2), 1)
+  const laneGap = plannedRowsPerSide > DENSE_AFTER ? LANE_DENSE : LANE_ROOMY
+  const placements = assignBranchPlacements(visible, commitBySha, startX, headX, span, laneGap)
+  const rowsPerSide = Math.max(0, ...placements.map((placement) => placement.lane))
+  const room = rowsPerSide === 0 ? 0 : LANE_OFFSET + (rowsPerSide - 1) * laneGap
   const height = Math.max(660, room * 2 + 300)
   const spineY = Math.round(height / 2)
 
   for (const commit of commits) commit.y = spineY
 
-  const branches: TopologyBranchNode[] = visible.map((branch, index) => {
-    const match = branch.sha ? commitBySha.get(branch.sha) : undefined
-    const exact = Boolean(match)
-    // Deterministic stand-in for an unknown merge-base: newer branches (the
-    // ones with pull requests, which the model orders first) sit further right.
-    const fraction = visible.length <= 1 ? 0.8 : 0.86 - (0.56 * index) / (visible.length - 1)
-    const forkX = match ? match.x : Math.round(startX + fraction * span)
-    const headX = Math.max(forkX + BRANCH_RUN, startX + 150)
-    const side: -1 | 1 = index % 2 === 0 ? -1 : 1
-    const lane = Math.floor(index / 2) + 1
-    const y = spineY + side * (LANE_OFFSET + (lane - 1) * laneGap)
+  const mergedPulls: TopologyMergedPullNode[] = []
+  const mergedPullEdges: TopologyEdge[] = []
+  const mergeSlots = new Map<string, number>()
+  let unplacedMergedPulls = 0
+  for (const pr of repo.mergedPullRequests ?? []) {
+    const mergeCommit = commitBySha.get(pr.mergeCommitSha)
+    if (!mergeCommit) {
+      unplacedMergedPulls += 1
+      continue
+    }
 
+    const slot = mergeSlots.get(mergeCommit.sha) ?? 0
+    mergeSlots.set(mergeCommit.sha, slot + 1)
+    const offset = 34 + Math.floor(slot / 2) * 24
+    const y = mergeCommit.y + (slot % 2 === 0 ? -offset : offset)
+    const x = mergeCommit.x
+    mergedPulls.push({
+      id: `merged-pull:${pr.number}`,
+      number: pr.number,
+      pr,
+      x,
+      y,
+      mergeCommitSha: pr.mergeCommitSha,
+    })
+    mergedPullEdges.push({
+      id: `merged-pull-target:${pr.number}`,
+      d: `M ${x} ${y} L ${mergeCommit.x} ${mergeCommit.y}`,
+      dashed: false,
+      number: pr.number,
+    })
+  }
+
+  const branches: TopologyBranchNode[] = placements.map(({ branch, forkX, headX, side, lane }) => {
+    const y = spineY + side * (LANE_OFFSET + (lane - 1) * laneGap)
     const prNumbers = branch.pullRequests.filter((number) => pullsByNumber.has(number))
     const pulls = prNumbers.map((number) => pullsByNumber.get(number)!).sort((a, b) => a.number - b.number)
     const lastUpdate = pulls
@@ -264,7 +356,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
       forkX,
       headX,
       y,
-      exact,
+      exact: Boolean(branch.sha && commitBySha.has(branch.sha)),
       protected: branch.protected,
       prNumbers,
       lastUpdate: lastUpdate ?? null,
@@ -285,7 +377,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
 
   const targetFor = (pr: RepoPullRequest): TopologyPullTarget => {
     if (pr.base === defaultBranch) {
-      return { x: endX, y: spineY, name: defaultBranch, known: true }
+      return { x: headX, y: spineY, name: defaultBranch, known: true }
     }
     const target = branchByName.get(pr.base)
     if (target) return { x: target.headX, y: target.y, name: target.name, known: true }
@@ -335,7 +427,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     .slice(0, 3)
 
   externalPulls.forEach((pr, slot) => {
-    const x = endX + 30
+    const x = headX + REMOTE_HEAD_CARD_RIGHT_ROOM
     const y = spineY - 126 - slot * 34
     const target = targetFor(pr)
     pulls.push({
@@ -350,13 +442,13 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     })
     pullEdges.push({
       id: `pull-target:${pr.number}`,
-      d: `M ${endX} ${spineY} C ${endX + 24} ${spineY}, ${x + 18} ${y}, ${x - 6} ${y}`,
+      d: `M ${headX} ${spineY} L ${x - 6} ${spineY} L ${x - 6} ${y}`,
       dashed: true,
       number: pr.number,
     })
   })
 
-  const branchEdges: TopologyEdge[] = branches.map((branch) => ({
+  const branchEdges: TopologyBranchEdge[] = branches.map((branch) => ({
     id: `branch-edge:${branch.name}`,
     d: branchPath(branch.forkX, spineY, branch.y, branch.headX),
     dashed: !branch.exact,
@@ -431,7 +523,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     endX,
     defaultBranch,
     head: {
-      x: endX,
+      x: headX,
       y: spineY,
       name: defaultBranch,
       short: shortSha(headSha),
@@ -442,8 +534,11 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     commits,
     branches,
     pulls,
+    mergedPulls,
     branchEdges,
     pullEdges,
+    mergedPullEdges,
+    unplacedMergedPulls,
     checkouts,
     historyKnown: ordered.length > 0,
     collapsible: othersAll.length > VISIBLE_BRANCHES,

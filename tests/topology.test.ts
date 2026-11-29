@@ -1,8 +1,13 @@
 import { expect, test } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 
+import { TopologyCanvas } from '../src/components/topology-canvas'
+import { getBranchColor } from '../src/lib/branch-color'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
 import { layoutTopology } from '../src/lib/topology'
-import type { RepoBranch, RepoModel } from '../src/lib/repo'
+import { handleTopologyWheel } from '../src/lib/topology-wheel'
+import type { RepoBranch, RepoMergedPullRequest, RepoModel } from '../src/lib/repo'
 
 const NOW = '2026-11-27T12:00:00.000Z'
 const daysAgo = (days: number) => new Date(Date.parse(NOW) - days * 86_400_000).toISOString()
@@ -75,6 +80,104 @@ const branch = (name: string, sha: string, extra: Partial<RepoBranch> = {}): Rep
   ...extra,
 })
 
+const mergedPull = (number: number, mergeCommitSha: string): RepoMergedPullRequest => ({
+  number,
+  title: `Merged change ${number}`,
+  author: 'ada',
+  avatarUrl: '',
+  head: `feature/${number}`,
+  base: 'main',
+  draft: false,
+  createdAt: daysAgo(5),
+  updatedAt: daysAgo(1),
+  url: `https://github.com/acme/atlas/pull/${number}`,
+  comments: 0,
+  labels: [],
+  mergedAt: daysAgo(1),
+  mergeCommitSha,
+})
+
+test('ordinary wheel scrolls the page without changing the topology view', () => {
+  let prevented = false
+  const views: Array<{ x: number; y: number; k: number }> = []
+  const pageDeltas: Array<{ x: number; y: number }> = []
+  const handled = handleTopologyWheel(
+    {
+      ctrlKey: false,
+      clientX: 60,
+      clientY: 70,
+      deltaX: 0,
+      deltaY: 100,
+      deltaMode: 0,
+      preventDefault: () => {
+        prevented = true
+      },
+    },
+    { left: 10, top: 20 },
+    { x: 10, y: 20, k: 1 },
+    (zoom) => Math.min(2.6, Math.max(0.06, zoom)),
+    (view) => views.push(view),
+    (event) => pageDeltas.push({ x: event.deltaX, y: event.deltaY }),
+  )
+
+  expect(handled).toBe(false)
+  expect(prevented).toBe(true)
+  expect(pageDeltas).toEqual([{ x: 0, y: 100 }])
+  expect(views).toHaveLength(0)
+})
+
+test('Ctrl+wheel zooms around the pointer and prevents the browser default', () => {
+  let prevented = false
+  const views: Array<{ x: number; y: number; k: number }> = []
+  const handled = handleTopologyWheel(
+    {
+      ctrlKey: true,
+      clientX: 60,
+      clientY: 70,
+      deltaX: 0,
+      deltaY: -100,
+      deltaMode: 0,
+      preventDefault: () => {
+        prevented = true
+      },
+    },
+    { left: 10, top: 20 },
+    { x: 10, y: 20, k: 1 },
+    (zoom) => Math.min(2.6, Math.max(0.06, zoom)),
+    (view) => views.push(view),
+    () => {},
+  )
+
+  expect(handled).toBe(true)
+  expect(prevented).toBe(true)
+  expect(views).toHaveLength(1)
+  expect(views[0]?.k).toBeCloseTo(Math.exp(0.16))
+  expect(views[0]?.x).toBeCloseTo(50 - 40 * Math.exp(0.16))
+  expect(views[0]?.y).toBeCloseTo(50 - 30 * Math.exp(0.16))
+})
+
+test('Ctrl+wheel respects the map zoom limit', () => {
+  const views: Array<{ x: number; y: number; k: number }> = []
+  handleTopologyWheel(
+    {
+      ctrlKey: true,
+      clientX: 0,
+      clientY: 0,
+      deltaX: 0,
+      deltaY: -1000,
+      deltaMode: 0,
+      preventDefault: () => {},
+    },
+    { left: 0, top: 0 },
+    { x: 0, y: 0, k: 2.5 },
+    (zoom) => Math.min(2.6, Math.max(0.06, zoom)),
+    (view) => views.push(view),
+    () => {},
+  )
+
+  expect(views[0]?.k).toBe(2.6)
+})
+
 test('every count and name in the layout comes from the one repository passed in', () => {
   const first = repo([branch('main', 'a'.repeat(40)), branch('feature/a', 'x'.repeat(40))])
   const second = repo([branch('main', 'a'.repeat(40)), branch('fix/b', 'y'.repeat(40)), branch('chore/c', 'z'.repeat(40))], {
@@ -141,6 +244,41 @@ test('a branch head that is a fetched commit is exact; one that is not is explic
   expect(layout.branchEdges.find((edge) => edge.branch === 'release/2.4')?.dashed).toBe(false)
 })
 
+test('places merged pull requests only at exact visible commit anchors', () => {
+  const featured = repo([branch('main', 'a'.repeat(40))], {
+    pullRequests: [
+      {
+        number: 7,
+        title: 'Open change',
+        author: 'ada',
+        avatarUrl: '',
+        head: 'outside:topic',
+        base: 'main',
+        draft: false,
+        createdAt: daysAgo(2),
+        updatedAt: daysAgo(1),
+        url: 'https://github.com/acme/atlas/pull/7',
+        comments: 0,
+        labels: [],
+      },
+    ],
+    mergedPullRequests: [
+      mergedPull(41, 'a'.repeat(40)),
+      mergedPull(43, 'a'.repeat(40)),
+      mergedPull(42, 'missing-sha'),
+    ],
+  })
+  const layout = layoutTopology(featured)
+  const commit = layout.commits.find((item) => item.sha === 'a'.repeat(40))
+
+  expect(layout.mergedPulls.map((pull) => pull.number)).toEqual([41, 43])
+  expect(layout.mergedPulls[0]?.x).toBe(commit?.x)
+  expect(layout.mergedPulls[0]?.y).not.toBe(layout.mergedPulls[1]?.y)
+  expect(layout.mergedPullEdges).toHaveLength(2)
+  expect(layout.unplacedMergedPulls).toBe(1)
+  expect(layout.counts.pulls).toBe(featured.pullRequests.length)
+})
+
 test('at most two pull-request markers per branch, with no edge to a hidden marker', () => {
   const pulls = Array.from({ length: 4 }, (_, index) => ({
     number: index + 1,
@@ -173,6 +311,59 @@ test('labels reserve room to the right of the longest branch name', () => {
 
   expect(node).toBeDefined()
   expect(layout.width).toBeGreaterThan((node?.headX ?? 0) + 150)
+})
+
+test('anchors Remote HEAD to the latest default-branch commit', () => {
+  const layout = layoutTopology(repo([branch('main', 'a'.repeat(20))]))
+  const headCommit = layout.commits.find((commit) => commit.isHead)
+
+  expect(headCommit).toBeDefined()
+  expect(layout.head.x).toBe(headCommit?.x)
+})
+
+test('moves a branch out of the Remote HEAD card area', () => {
+  const layout = layoutTopology(
+    repo([branch('main', 'a'.repeat(20)), branch('feature/near-head', 'c'.repeat(40))]),
+  )
+  const nearHead = layout.branches.find((item) => item.name === 'feature/near-head')
+
+  expect(nearHead).toBeDefined()
+  expect(nearHead?.side).toBe(1)
+  expect(nearHead?.y).toBeGreaterThan(layout.spineY)
+})
+
+test('places external pull-request markers beyond the Remote HEAD card', () => {
+  const layout = layoutTopology(
+    repo([branch('main', 'a'.repeat(20))], {
+      pullRequests: [
+        {
+          number: 42,
+          title: 'Fork contribution',
+          author: 'ada',
+          avatarUrl: '',
+          head: 'outside:topic',
+          base: 'main',
+          draft: false,
+          createdAt: daysAgo(2),
+          updatedAt: daysAgo(1),
+          url: 'https://github.com/outside/project/pull/42',
+          comments: 0,
+          labels: [],
+        },
+      ],
+    }),
+  )
+  const externalPull = layout.pulls.find((pull) => pull.external)
+
+  expect(externalPull).toBeDefined()
+  expect(externalPull?.x).toBe(layout.head.x + 140)
+  expect(externalPull?.target.x).toBe(layout.head.x)
+})
+
+test('reserves right-side canvas space for the Remote HEAD card', () => {
+  const layout = layoutTopology(repo([branch('main', 'a'.repeat(40))]))
+
+  expect(layout.width).toBeGreaterThanOrEqual(layout.head.x + 140)
 })
 
 test('a snapshot for the same repository merges local facts and keeps GitHub pull requests', () => {
@@ -310,4 +501,151 @@ test('local checkout markers appear only when a snapshot is attached', () => {
   const layout = layoutTopology(local)
   expect(layout.checkouts).toHaveLength(1)
   expect(layout.checkouts[0]?.branch).toBe('main')
+})
+
+test('renders a branch checkout inline and keeps default and detached checkout markers', () => {
+  const branchName = 'feature/inline-checkout'
+  const worktree = (
+    path: string,
+    branchName: string | null,
+    head: string,
+    dirty = 0,
+    ahead = 0,
+  ) => ({
+    path,
+    branch: branchName,
+    head,
+    detached: branchName === null,
+    bare: false,
+    locked: null,
+    prunable: false,
+    dirty,
+    files: dirty > 0 ? [{ path: 'src/file.ts', status: 'M' }] : [],
+    ahead,
+    behind: 0,
+    lastCommit: daysAgo(1),
+  })
+  const localRepo = repo(
+    [
+      branch('main', 'a'.repeat(40), { upstream: 'origin/main' }),
+      branch(branchName, 'b'.repeat(40), {
+        upstream: `origin/${branchName}`,
+        ahead: 2,
+      }),
+    ],
+    {
+      local: {
+        scannedAt: NOW,
+        root: '/work/atlas',
+        upstream: 'origin/main',
+        stashes: 0,
+        dirtyFiles: [],
+        worktrees: [
+          worktree('/work/atlas', 'main', 'a'.repeat(40)),
+          worktree('/work/atlas-feature-a', branchName, 'b'.repeat(40), 1, 2),
+          worktree('/work/atlas-feature-b', branchName, 'c'.repeat(40), 0, 1),
+          worktree('/work/atlas-detached', null, 'd'.repeat(40)),
+        ],
+      },
+    },
+  )
+
+  const markup = renderToStaticMarkup(
+    createElement(TopologyCanvas, { repo: localRepo, live: true, fetchedAt: NOW }),
+  )
+  const branchButton = markup.match(
+    /<button\b(?=[^>]*aria-label="Branch feature\/inline-checkout[^"]*")[^>]*>[\s\S]*?<\/button>/,
+  )?.[0]
+  const visibleBranchText = branchButton?.replace(/<[^>]*>/g, ' ') ?? ''
+  const visibleText = markup.replace(/<[^>]*>/g, ' ')
+  const branchColor = getBranchColor(branchName, 'main')
+  const defaultColor = getBranchColor('main', 'main')
+
+  expect(markup).not.toContain('You are here')
+  expect(branchButton).toBeDefined()
+  expect(markup).toContain(`stroke="${branchColor}"`)
+  expect(branchButton).toContain(`color:${branchColor}`)
+  expect(markup).toContain(`color:${defaultColor}`)
+  expect(branchButton).toContain('aria-label="Branch feature/inline-checkout, Local checkout"')
+  expect(branchButton).toContain('Local checkout')
+  expect(branchButton).toContain('1 file')
+  expect(branchButton).toContain('2 worktrees')
+  expect(branchButton).toContain('2 unpushed')
+  expect(visibleBranchText.match(/feature\/inline-checkout/g)).toHaveLength(1)
+  expect(markup).toContain('detached HEAD')
+  expect(visibleText.match(/Local checkout/g)).toHaveLength(3)
+})
+
+test('renders topology motion as enabled by default', () => {
+  const markup = renderToStaticMarkup(
+    createElement(TopologyCanvas, {
+      repo: repo([branch('main', 'a'.repeat(40))]),
+      live: false,
+      fetchedAt: null,
+    }),
+  )
+
+  expect(markup).toContain('aria-label="Topology motion"')
+  expect(markup).toContain('<span>Motion</span>')
+  expect(markup).toContain('aria-pressed="true"')
+  expect(markup).toContain('data-motion="on"')
+  expect(markup).toContain('Ctrl + scroll to zoom')
+})
+
+test('keeps idle flow motion to one marker and draws static direction cues for other paths', () => {
+  const featured = repo(
+    [
+      branch('main', 'a'.repeat(40)),
+      branch('feature/exact', 'b'.repeat(40), { pullRequests: [7] }),
+      branch('feature/approx', 'x'.repeat(40)),
+    ],
+    {
+      pullRequests: [
+        {
+          number: 7,
+          title: 'Open change',
+          author: 'ada',
+          avatarUrl: '',
+          head: 'acme:feature/exact',
+          base: 'main',
+          draft: false,
+          createdAt: daysAgo(2),
+          updatedAt: daysAgo(1),
+          url: 'https://github.com/acme/atlas/pull/7',
+          comments: 0,
+          labels: [],
+        },
+      ],
+      mergedPullRequests: [mergedPull(41, 'a'.repeat(40)), mergedPull(42, 'missing-sha')],
+    },
+  )
+  const markup = renderToStaticMarkup(
+    createElement(TopologyCanvas, { repo: featured, live: false, fetchedAt: null }),
+  )
+  const pathFor = (flow: string) =>
+    markup.match(new RegExp(`<(?:path|line)\\b(?=[^>]*data-flow="${flow}")[^>]*>`))?.[0]
+
+  expect(pathFor('timeline')).not.toContain('flow-line')
+  expect(pathFor('branch:feature/exact')).not.toContain('flow-line')
+  expect(pathFor('branch:feature/approx')).not.toContain('flow-line')
+  expect(pathFor('open-pull:7')).not.toContain('flow-line')
+  expect(pathFor('merged-pull:41')).not.toContain('flow-line')
+  expect(markup).toContain('data-flow-marker="timeline"')
+  expect(markup).not.toContain('data-flow-marker="branch:feature/exact"')
+  expect(markup).not.toContain('data-flow-marker="branch:feature/approx"')
+  expect(markup).not.toContain('data-flow-marker="open-pull:7"')
+  expect(markup).not.toContain('data-flow-marker="merged-pull:41"')
+  expect(markup.match(/<animateMotion\b/g)).toHaveLength(1)
+  expect(markup).toContain('repeatCount="1"')
+  expect(markup).toContain('Merged PR #41')
+  expect(markup).toContain('Recent merged PRs without a visible merge commit are not drawn.')
+
+  const fullyPlacedMarkup = renderToStaticMarkup(
+    createElement(TopologyCanvas, {
+      repo: { ...featured, mergedPullRequests: [mergedPull(41, 'a'.repeat(40))] },
+      live: false,
+      fetchedAt: null,
+    }),
+  )
+  expect(fullyPlacedMarkup).not.toContain('Recent merged PRs without a visible merge commit are not drawn.')
 })
