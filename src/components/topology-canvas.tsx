@@ -60,6 +60,11 @@ const MOTION_STORAGE_KEY = 'repo-viz:topology-motion'
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 
+function branchFocusX(branch: TopologyBranchNode): number {
+  const originX = branch.forkX ?? branch.unknownOriginX ?? branch.headX
+  return (originX + branch.headX) / 2
+}
+
 type MotionPreference = { enabled: boolean; storageWarning: boolean }
 
 function readMotionPreference(): MotionPreference {
@@ -300,7 +305,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
       if (!next) return
       if (next.kind === 'branch') {
         const node = layout.branches.find((branch) => branch.name === next.name)
-        if (node) centerOn((node.forkX + node.headX) / 2, node.y, Math.max(viewRef.current.k, 0.9))
+        if (node) centerOn(branchFocusX(node), node.y, Math.max(viewRef.current.k, 0.9))
       } else if (next.kind === 'pull') {
         const node = pullsByNumber.get(next.number)
         if (node) centerOn(node.x - 40, node.y, Math.max(viewRef.current.k, 0.9))
@@ -1605,7 +1610,7 @@ function DetailPanel({ repo, layout, branch, commit, pull, pullNode, onClose, on
                 </a>
               </Button>
             ) : null}
-            <Button variant="outline" size="sm" onClick={() => onFocus((branch.forkX + branch.headX) / 2, branch.y)}>
+            <Button variant="outline" size="sm" onClick={() => onFocus(branchFocusX(branch), branch.y)}>
               Center on branch
             </Button>
           </>

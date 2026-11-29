@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { TopologyCanvas } from '../src/components/topology-canvas'
 import { getBranchColor } from '../src/lib/branch-color'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
-import { layoutTopology } from '../src/lib/topology'
+import { layoutTopology, REMOTE_HEAD_CARD_WIDTH } from '../src/lib/topology'
 import { handleTopologyWheel } from '../src/lib/topology-wheel'
 import type { RepoBranch, RepoMergedPullRequest, RepoModel } from '../src/lib/repo'
 
@@ -242,6 +242,36 @@ test('a branch head that is a fetched commit is exact; one that is not is explic
   expect(layout.counts.approximate).toBe(1)
   expect(layout.branchEdges.find((edge) => edge.branch === 'feature/unknown')?.dashed).toBe(true)
   expect(layout.branchEdges.find((edge) => edge.branch === 'release/2.4')?.dashed).toBe(false)
+})
+
+test('unknown fork points use independent gutter rows, not timeline coordinates', () => {
+  const layout = layoutTopology(
+    repo([
+      branch('main', 'a'.repeat(40)),
+      branch('release/exact', 'b'.repeat(40)),
+      branch('feature/unknown-a', 'x'.repeat(40)),
+      branch('feature/unknown-b', 'y'.repeat(40)),
+    ]),
+  )
+  const exact = layout.branches.find((item) => item.name === 'release/exact')
+  const unknownA = layout.branches.find((item) => item.name === 'feature/unknown-a')
+  const unknownB = layout.branches.find((item) => item.name === 'feature/unknown-b')
+  const exactCommit = layout.commits.find((item) => item.sha === 'b'.repeat(40))
+  const edgeA = layout.branchEdges.find((item) => item.branch === 'feature/unknown-a')
+  const edgeB = layout.branchEdges.find((item) => item.branch === 'feature/unknown-b')
+
+  expect(exact?.forkX).toBe(exactCommit?.x)
+  expect(exact?.unknownOriginX).toBeNull()
+  expect(unknownA?.forkX).toBeNull()
+  expect(unknownB?.forkX).toBeNull()
+  expect(unknownA?.unknownOriginX).toBeGreaterThan(layout.head.x + REMOTE_HEAD_CARD_WIDTH / 2)
+  expect(unknownB?.unknownOriginX).toBe(unknownA?.unknownOriginX)
+  expect(unknownA?.y).not.toBe(unknownB?.y)
+  expect(edgeA?.d).toBe(`M ${unknownA?.unknownOriginX} ${unknownA?.y} L ${unknownA?.headX} ${unknownA?.y}`)
+  expect(edgeB?.d).toBe(`M ${unknownB?.unknownOriginX} ${unknownB?.y} L ${unknownB?.headX} ${unknownB?.y}`)
+  expect(edgeA?.dashed).toBe(true)
+  expect(edgeB?.dashed).toBe(true)
+  expect(layout.width).toBeGreaterThan((unknownA?.headX ?? 0) + 150)
 })
 
 test('places merged pull requests only at exact visible commit anchors', () => {

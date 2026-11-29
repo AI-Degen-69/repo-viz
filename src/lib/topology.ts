@@ -6,9 +6,9 @@
 // 1. A branch only gets an exact fork point when its head SHA is one of the
 //    commits we actually fetched for the default branch. That is a real fact
 //    from the data, not a guess.
-// 2. Every other branch is attached at a deterministic *approximate* point and
-//    is drawn with a dashed connector and an "approx" label. GitHub's branch
-//    list does not include a merge-base, so inventing one would be a lie.
+// 2. Every other branch is placed in a non-temporal unknown-origin gutter and
+//    drawn with a dashed connector. GitHub's branch list has no merge-base, so
+//    the map does not invent a fork point on the timeline.
 
 import type { RepoMergedPullRequest, RepoModel, RepoPullRequest } from './repo'
 
@@ -36,7 +36,8 @@ export type TopologyBranchNode = {
   sha: string
   short: string
   side: -1 | 1
-  forkX: number
+  forkX: number | null
+  unknownOriginX: number | null
   headX: number
   y: number
   exact: boolean
@@ -175,6 +176,20 @@ function branchPath(forkX: number, spineY: number, laneY: number, headX: number)
   return `M ${forkX} ${spineY} C ${forkX + 38} ${spineY}, ${forkX + 42} ${laneY}, ${shoulder} ${laneY} L ${headX} ${laneY}`
 }
 
+function unknownBranchPath(originX: number, laneY: number, headX: number): string {
+  return `M ${originX} ${laneY} L ${headX} ${laneY}`
+}
+
+function branchEdgePath(branch: TopologyBranchNode, spineY: number): string {
+  if (branch.forkX !== null) {
+    return branchPath(branch.forkX, spineY, branch.y, branch.headX)
+  }
+  if (branch.unknownOriginX === null) {
+    throw new Error(`Missing unknown origin for ${branch.name}`)
+  }
+  return unknownBranchPath(branch.unknownOriginX, branch.y, branch.headX)
+}
+
 // A pull request points back at the branch it targets.
 function pullPath(fromX: number, fromY: number, toX: number, toY: number): string {
   const span = Math.abs(fromX - toX)
@@ -190,7 +205,8 @@ function labelRoom(name: string): number {
 
 type BranchPlacement = {
   branch: RepoModel['branches'][number]
-  forkX: number
+  forkX: number | null
+  unknownOriginX: number | null
   headX: number
   side: -1 | 1
   lane: number
@@ -200,26 +216,27 @@ function assignBranchPlacements(
   visible: RepoModel['branches'],
   commitBySha: Map<string, TopologyCommitNode>,
   startX: number,
-  headX: number,
-  span: number,
+  timelineHeadX: number,
   laneGap: number,
 ): BranchPlacement[] {
   const laneCounts: Record<-1 | 1, number> = { [-1]: 0, [1]: 0 }
-  const cardLeft = headX - REMOTE_HEAD_CARD_WIDTH / 2
-  const cardRight = headX + REMOTE_HEAD_CARD_WIDTH / 2
+  const cardLeft = timelineHeadX - REMOTE_HEAD_CARD_WIDTH / 2
+  const cardRight = timelineHeadX + REMOTE_HEAD_CARD_WIDTH / 2
   const cardTop = -(REMOTE_HEAD_CARD_HEIGHT + REMOTE_HEAD_SPINE_GAP)
   const cardBottom = -REMOTE_HEAD_SPINE_GAP
 
   return visible.map((branch, index) => {
     const match = branch.sha ? commitBySha.get(branch.sha) : undefined
-    const fraction = visible.length <= 1 ? 0.8 : 0.86 - (0.56 * index) / (visible.length - 1)
-    const forkX = match ? match.x : Math.round(startX + fraction * span)
-    const headX = Math.max(forkX + BRANCH_RUN, startX + 150)
+    const forkX = match?.x ?? null
+    const unknownOriginX = match ? null : timelineHeadX + REMOTE_HEAD_CARD_WIDTH / 2 + 32
+    const branchHeadX = match
+      ? Math.max(match.x + BRANCH_RUN, startX + 150)
+      : (unknownOriginX ?? timelineHeadX) + 52
     let side: -1 | 1 = index % 2 === 0 ? -1 : 1
     let lane = laneCounts[side] + 1
     const branchY = -(LANE_OFFSET + (lane - 1) * laneGap)
-    const labelLeft = headX - 6
-    const labelRight = headX + labelRoom(branch.name) + 22
+    const labelLeft = branchHeadX - 6
+    const labelRight = branchHeadX + labelRoom(branch.name) + 22
     const overlapsCard =
       labelLeft < cardRight &&
       labelRight > cardLeft &&
@@ -230,7 +247,7 @@ function assignBranchPlacements(
     lane = laneCounts[side] + 1
     laneCounts[side] = lane
 
-    return { branch, forkX, headX, side, lane }
+    return { branch, forkX, unknownOriginX, headX: branchHeadX, side, lane }
   })
 }
 
@@ -297,7 +314,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
 
   const plannedRowsPerSide = Math.max(Math.ceil(visible.length / 2), 1)
   const laneGap = plannedRowsPerSide > DENSE_AFTER ? LANE_DENSE : LANE_ROOMY
-  const placements = assignBranchPlacements(visible, commitBySha, startX, headX, span, laneGap)
+  const placements = assignBranchPlacements(visible, commitBySha, startX, headX, laneGap)
   const rowsPerSide = Math.max(0, ...placements.map((placement) => placement.lane))
   const room = rowsPerSide === 0 ? 0 : LANE_OFFSET + (rowsPerSide - 1) * laneGap
   const height = Math.max(660, room * 2 + 300)
@@ -337,7 +354,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     })
   }
 
-  const branches: TopologyBranchNode[] = placements.map(({ branch, forkX, headX, side, lane }) => {
+  const branches: TopologyBranchNode[] = placements.map(({ branch, forkX, unknownOriginX, headX, side, lane }) => {
     const y = spineY + side * (LANE_OFFSET + (lane - 1) * laneGap)
     const prNumbers = branch.pullRequests.filter((number) => pullsByNumber.has(number))
     const pulls = prNumbers.map((number) => pullsByNumber.get(number)!).sort((a, b) => a.number - b.number)
@@ -354,6 +371,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
       short: shortSha(branch.sha),
       side,
       forkX,
+      unknownOriginX,
       headX,
       y,
       exact: Boolean(branch.sha && commitBySha.has(branch.sha)),
@@ -450,7 +468,7 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
 
   const branchEdges: TopologyBranchEdge[] = branches.map((branch) => ({
     id: `branch-edge:${branch.name}`,
-    d: branchPath(branch.forkX, spineY, branch.y, branch.headX),
+    d: branchEdgePath(branch, spineY),
     dashed: !branch.exact,
     branch: branch.name,
   }))
