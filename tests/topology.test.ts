@@ -493,3 +493,18 @@ test('renders a branch checkout inline and keeps default and detached checkout m
   expect(markup).toContain('detached HEAD')
   expect(visibleText.match(/Local checkout/g)).toHaveLength(3)
 })
+
+test('renders topology motion as enabled by default', () => {
+  const markup = renderToStaticMarkup(
+    createElement(TopologyCanvas, {
+      repo: repo([branch('main', 'a'.repeat(40))]),
+      live: false,
+      fetchedAt: null,
+    }),
+  )
+
+  expect(markup).toContain('aria-label="Topology motion"')
+  expect(markup).toContain('<span>Motion</span>')
+  expect(markup).toContain('aria-pressed="true"')
+  expect(markup).toContain('data-motion="on"')
+})

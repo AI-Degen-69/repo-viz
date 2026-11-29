@@ -14,7 +14,9 @@ import {
   Maximize2,
   MessageSquare,
   Minus,
+  Pause,
   Plus,
+  Play,
   RotateCcw,
   X,
 } from 'lucide-react'
@@ -53,7 +55,23 @@ type HoverProps = {
 const MIN_ZOOM = 0.06
 const MAX_ZOOM = 2.6
 const PANEL_WIDTH = 352
+const MOTION_STORAGE_KEY = 'repo-viz:topology-motion'
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
+
+type MotionPreference = { enabled: boolean; storageWarning: boolean }
+
+function readMotionPreference(): MotionPreference {
+  if (typeof window === 'undefined') return { enabled: true, storageWarning: false }
+  try {
+    return {
+      enabled: window.localStorage.getItem(MOTION_STORAGE_KEY) !== 'off',
+      storageWarning: false,
+    }
+  } catch {
+    return { enabled: true, storageWarning: true }
+  }
+}
 
 type TopologyCanvasProps = {
   repo: RepoModel
@@ -87,12 +105,51 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [selection, setSelection] = useState<TopologySelection | null>(null)
   const [tip, setTip] = useState<Tip | null>(null)
+  const [motionState, setMotionState] = useState(readMotionPreference)
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(REDUCED_MOTION_QUERY).matches,
+  )
+  const motionPreference = motionState.enabled
+  const motionActive = motionPreference && !prefersReducedMotion
+  const motionNotices = [
+    ...(prefersReducedMotion ? ['Paused by your system reduced-motion setting.'] : []),
+    ...(motionState.storageWarning ? ['The motion preference could not be saved or restored.'] : []),
+  ].join(' ')
+  const motionActiveRef = useRef(motionActive)
 
   const applyView = useCallback((next: View, animate: boolean) => {
     viewRef.current = next
-    setAnimated(animate)
+    setAnimated(animate && motionActiveRef.current)
     setView(next)
   }, [])
+
+  const toggleMotion = useCallback(() => {
+    const enabled = !motionState.enabled
+    let storageWarning = false
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(MOTION_STORAGE_KEY, enabled ? 'on' : 'off')
+      } catch {
+        storageWarning = true
+      }
+    }
+    motionActiveRef.current = enabled && !prefersReducedMotion
+    if (!motionActiveRef.current) setAnimated(false)
+    setMotionState({ enabled, storageWarning })
+  }, [motionState.enabled, prefersReducedMotion])
+
+  useEffect(() => {
+    const query = window.matchMedia(REDUCED_MOTION_QUERY)
+    const updatePreference = (reduced: boolean) => {
+      setPrefersReducedMotion(reduced)
+      motionActiveRef.current = motionPreference && !reduced
+      if (!motionActiveRef.current) setAnimated(false)
+    }
+    const onChange = (event: MediaQueryListEvent) => updatePreference(event.matches)
+    updatePreference(query.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [motionPreference])
 
   // Every node, edge and the whole timeline inside the viewport — the true
   // birds-eye view, however far out that has to go.
@@ -575,6 +632,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 key={commit.id}
                 commit={commit}
                 showLabel={showLabels}
+                motionActive={motionActive}
                 selected={selection?.kind === 'commit' && selection.sha === commit.sha}
                 onSelect={() => select({ kind: 'commit', sha: commit.sha })}
                 hoverProps={hovering(commit.id)}
@@ -588,6 +646,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                 color={getBranchColor(branch.name, layout.defaultBranch)}
                 checkout={checkoutsByBranch.get(branch.name)}
                 showLabel={showLabels}
+                motionActive={motionActive}
                 selected={highlightedBranch === branch.name}
                 pulseSelected={selection?.kind === 'branch' && selection.name === branch.name}
                 muted={Boolean(highlightedBranch) && highlightedBranch !== branch.name}
@@ -618,6 +677,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                   pull={pull}
                   extra={extra}
                   showLabel={showLabels}
+                  motionActive={motionActive}
                   selected={highlightedPull === pull.number}
                   muted={Boolean(highlightedPull) && highlightedPull !== pull.number}
                   onSelect={() => select({ kind: 'pull', number: pull.number })}
@@ -691,28 +751,58 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
 
           <div
             data-controls
-            className="absolute bottom-3 right-3 z-20 flex items-center gap-0.5 rounded-[12px] border border-line bg-surface/85 p-1 backdrop-blur"
+            className="absolute bottom-3 right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-1"
           >
-            <IconButton label="Zoom out" onClick={() => zoomBy(1 / 1.3)}>
-              <Minus />
-            </IconButton>
-            <span className="w-9 text-center font-mono text-caption text-faint">{Math.round(view.k * 100)}%</span>
-            <IconButton label="Zoom in" onClick={() => zoomBy(1.3)}>
-              <Plus />
-            </IconButton>
-            <span className="mx-1 h-4 w-px bg-line" />
-            <IconButton label="Fit the whole topology" onClick={() => fitAll(true)}>
-              <Maximize2 />
-            </IconButton>
-            <IconButton
-              label="Reset position"
-              onClick={() => {
-                setSelection(null)
-                resetView(true)
-              }}
+            <span
+              role="status"
+              className={cn(
+                'max-w-full rounded-[8px] border border-line bg-surface/90 px-2 py-1 text-right text-caption text-faint',
+                !motionNotices && 'sr-only',
+              )}
             >
-              <RotateCcw />
-            </IconButton>
+              {motionNotices}
+            </span>
+            <div className="flex items-center gap-0.5 rounded-[12px] border border-line bg-surface/85 p-1 backdrop-blur">
+              <button
+                type="button"
+                aria-label="Topology motion"
+                aria-pressed={motionPreference}
+                data-motion={motionActive ? 'on' : 'off'}
+                onClick={toggleMotion}
+                className={cn(
+                  'flex min-h-7 items-center gap-1.5 rounded-[8px] px-2 text-label transition-colors hover:bg-white/[0.06] hover:text-fg',
+                  motionActive ? 'text-brand-2' : 'text-dim',
+                )}
+              >
+                {motionActive ? (
+                  <Pause className="size-3" aria-hidden="true" />
+                ) : (
+                  <Play className="size-3" aria-hidden="true" />
+                )}
+                <span>Motion</span>
+              </button>
+              <span className="mx-1 h-4 w-px bg-line" />
+              <IconButton label="Zoom out" onClick={() => zoomBy(1 / 1.3)}>
+                <Minus />
+              </IconButton>
+              <span className="w-9 text-center font-mono text-caption text-faint">{Math.round(view.k * 100)}%</span>
+              <IconButton label="Zoom in" onClick={() => zoomBy(1.3)}>
+                <Plus />
+              </IconButton>
+              <span className="mx-1 h-4 w-px bg-line" />
+              <IconButton label="Fit the whole topology" onClick={() => fitAll(true)}>
+                <Maximize2 />
+              </IconButton>
+              <IconButton
+                label="Reset position"
+                onClick={() => {
+                  setSelection(null)
+                  resetView(true)
+                }}
+              >
+                <RotateCcw />
+              </IconButton>
+            </div>
           </div>
 
           {tip ? <Tooltip tip={tip} layout={layout} width={size.width} height={size.height} /> : null}
@@ -759,12 +849,14 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
 function CommitNode({
   commit,
   showLabel,
+  motionActive,
   selected,
   onSelect,
   hoverProps,
 }: {
   commit: TopologyCommitNode
   showLabel: boolean
+  motionActive: boolean
   selected: boolean
   onSelect: () => void
   hoverProps: HoverProps
@@ -783,7 +875,7 @@ function CommitNode({
         <span
           className={cn(
             'round block rounded-full transition-transform',
-            selected && 'selection-halo',
+            motionActive && selected && 'selection-halo',
             commit.isHead
               ? 'size-[11px] border-2 border-brand bg-brand/60 shadow-[0_0_0_5px_rgb(255_122_69/0.14)]'
               : selected
@@ -814,6 +906,7 @@ function BranchNode({
   color,
   checkout,
   showLabel,
+  motionActive,
   selected,
   pulseSelected,
   muted,
@@ -824,6 +917,7 @@ function BranchNode({
   color: string
   checkout: TopologyCheckout | undefined
   showLabel: boolean
+  motionActive: boolean
   selected: boolean
   pulseSelected: boolean
   muted: boolean
@@ -847,7 +941,7 @@ function BranchNode({
       <span
         className={cn(
           'round -ml-1.5 size-[13px] shrink-0 rounded-full border-2 transition-shadow',
-          pulseSelected && 'selection-halo',
+          motionActive && pulseSelected && 'selection-halo',
           selected && 'shadow-[0_0_0_6px_rgb(255_122_69/0.16)]',
           branch.state === 'idle'
             ? 'bg-[#0a0807]'
@@ -913,6 +1007,7 @@ function PullMarker({
   pull,
   extra,
   showLabel,
+  motionActive,
   selected,
   muted,
   onSelect,
@@ -921,6 +1016,7 @@ function PullMarker({
   pull: TopologyPullNode
   extra: number
   showLabel: boolean
+  motionActive: boolean
   selected: boolean
   muted: boolean
   onSelect: () => void
@@ -935,7 +1031,7 @@ function PullMarker({
       aria-label={`Pull request ${pull.number}: ${pull.pr.title}`}
       className={cn(
         'absolute z-20 flex -translate-y-1/2 items-center gap-1 rounded-full border px-1.5 py-[2px] font-mono text-caption backdrop-blur-sm transition-all',
-        selected && 'selection-halo',
+        motionActive && selected && 'selection-halo',
         muted ? 'opacity-40' : 'opacity-100',
         selected
           ? 'border-brand-2 bg-brand-2/25 text-brand-2 shadow-[0_0_0_4px_rgb(255_181_71/0.12)]'
