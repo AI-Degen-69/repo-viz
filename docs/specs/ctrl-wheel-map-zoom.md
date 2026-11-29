@@ -19,8 +19,9 @@ the page. Keep the existing readable-timeline opening view for tall maps.
   calculation and zoom limits.
 - Prevent the browser's Ctrl+wheel behavior only while the pointer is over the
   map and the map handles the gesture.
-- Let ordinary wheel events proceed without preventing their default behavior
-  or changing the map view.
+- Route ordinary wheel deltas to page scrolling without changing the map view.
+  The map's clipped viewport can consume the browser's default wheel action,
+  so prevent that action and forward the deltas to page scrolling.
 - Keep the opening view, fit/reset controls, and their current behavior
   unchanged. In particular, retain the readable timeline view when fitting a
   tall topology on initial load.
@@ -36,8 +37,8 @@ the page. Keep the existing readable-timeline opening view for tall maps.
 
 ## Acceptance checks
 
-- Ordinary wheel over the topology does not change the map zoom and can scroll
-  the page.
+- Ordinary wheel over the topology scrolls the page and does not change map
+  zoom.
 - Ctrl+wheel over the topology zooms around the pointer and prevents browser
   zoom for that gesture.
 - Wheel gestures outside the topology retain normal browser behavior.

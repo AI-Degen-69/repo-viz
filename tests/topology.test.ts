@@ -6,6 +6,7 @@ import { TopologyCanvas } from '../src/components/topology-canvas'
 import { getBranchColor } from '../src/lib/branch-color'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
 import { layoutTopology } from '../src/lib/topology'
+import { handleTopologyWheel } from '../src/lib/topology-wheel'
 import type { RepoBranch, RepoMergedPullRequest, RepoModel } from '../src/lib/repo'
 
 const NOW = '2026-11-27T12:00:00.000Z'
@@ -94,6 +95,87 @@ const mergedPull = (number: number, mergeCommitSha: string): RepoMergedPullReque
   labels: [],
   mergedAt: daysAgo(1),
   mergeCommitSha,
+})
+
+test('ordinary wheel scrolls the page without changing the topology view', () => {
+  let prevented = false
+  const views: Array<{ x: number; y: number; k: number }> = []
+  const pageDeltas: Array<{ x: number; y: number }> = []
+  const handled = handleTopologyWheel(
+    {
+      ctrlKey: false,
+      clientX: 60,
+      clientY: 70,
+      deltaX: 0,
+      deltaY: 100,
+      deltaMode: 0,
+      preventDefault: () => {
+        prevented = true
+      },
+    },
+    { left: 10, top: 20 },
+    { x: 10, y: 20, k: 1 },
+    (zoom) => Math.min(2.6, Math.max(0.06, zoom)),
+    (view) => views.push(view),
+    (event) => pageDeltas.push({ x: event.deltaX, y: event.deltaY }),
+  )
+
+  expect(handled).toBe(false)
+  expect(prevented).toBe(true)
+  expect(pageDeltas).toEqual([{ x: 0, y: 100 }])
+  expect(views).toHaveLength(0)
+})
+
+test('Ctrl+wheel zooms around the pointer and prevents the browser default', () => {
+  let prevented = false
+  const views: Array<{ x: number; y: number; k: number }> = []
+  const handled = handleTopologyWheel(
+    {
+      ctrlKey: true,
+      clientX: 60,
+      clientY: 70,
+      deltaX: 0,
+      deltaY: -100,
+      deltaMode: 0,
+      preventDefault: () => {
+        prevented = true
+      },
+    },
+    { left: 10, top: 20 },
+    { x: 10, y: 20, k: 1 },
+    (zoom) => Math.min(2.6, Math.max(0.06, zoom)),
+    (view) => views.push(view),
+    () => {},
+  )
+
+  expect(handled).toBe(true)
+  expect(prevented).toBe(true)
+  expect(views).toHaveLength(1)
+  expect(views[0]?.k).toBeCloseTo(Math.exp(0.16))
+  expect(views[0]?.x).toBeCloseTo(50 - 40 * Math.exp(0.16))
+  expect(views[0]?.y).toBeCloseTo(50 - 30 * Math.exp(0.16))
+})
+
+test('Ctrl+wheel respects the map zoom limit', () => {
+  const views: Array<{ x: number; y: number; k: number }> = []
+  handleTopologyWheel(
+    {
+      ctrlKey: true,
+      clientX: 0,
+      clientY: 0,
+      deltaX: 0,
+      deltaY: -1000,
+      deltaMode: 0,
+      preventDefault: () => {},
+    },
+    { left: 0, top: 0 },
+    { x: 0, y: 0, k: 2.5 },
+    (zoom) => Math.min(2.6, Math.max(0.06, zoom)),
+    (view) => views.push(view),
+    () => {},
+  )
+
+  expect(views[0]?.k).toBe(2.6)
 })
 
 test('every count and name in the layout comes from the one repository passed in', () => {
@@ -507,6 +589,7 @@ test('renders topology motion as enabled by default', () => {
   expect(markup).toContain('<span>Motion</span>')
   expect(markup).toContain('aria-pressed="true"')
   expect(markup).toContain('data-motion="on"')
+  expect(markup).toContain('Ctrl + scroll to zoom')
 })
 
 test('keeps idle flow motion to one marker and draws static direction cues for other paths', () => {

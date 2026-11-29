@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/button'
 import { getBranchColor } from '@/lib/branch-color'
 import { cn } from '@/lib/utils'
 import { counted, timeAgo, type RepoModel, type RepoPullRequest } from '../lib/repo'
+import { handleTopologyWheel } from '../lib/topology-wheel'
 import {
   branchUrl,
   layoutTopology,
@@ -253,21 +254,31 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
     resetView(false)
   }, [resetView])
 
-  // Wheel zoom anchored under the cursor. React's onWheel is passive, so the
-  // listener is attached directly so the page does not scroll instead.
+  // Ctrl+wheel zooms under the cursor; ordinary wheel events scroll the page.
   useEffect(() => {
     const element = viewportRef.current
     if (!element) return
     const onWheel = (event: WheelEvent) => {
-      event.preventDefault()
-      const rect = element.getBoundingClientRect()
-      const sx = event.clientX - rect.left
-      const sy = event.clientY - rect.top
-      const current = viewRef.current
-      const k = clampZoom(current.k * Math.exp(-event.deltaY * 0.0016))
-      const px = (sx - current.x) / current.k
-      const py = (sy - current.y) / current.k
-      applyView({ k, x: sx - px * k, y: sy - py * k }, false)
+      handleTopologyWheel(
+        event,
+        element.getBoundingClientRect(),
+        viewRef.current,
+        clampZoom,
+        (next) => applyView(next, false),
+        (wheelEvent) => {
+          const multiplier =
+            wheelEvent.deltaMode === WheelEvent.DOM_DELTA_LINE
+              ? 16
+              : wheelEvent.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                ? window.innerHeight
+                : 1
+          window.scrollBy({
+            left: wheelEvent.deltaX * multiplier,
+            top: wheelEvent.deltaY * multiplier,
+            behavior: 'instant',
+          })
+        },
+      )
     }
     element.addEventListener('wheel', onWheel, { passive: false })
     return () => element.removeEventListener('wheel', onWheel)
@@ -792,7 +803,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
           <div className="pointer-events-none absolute left-3 top-3 z-20 hidden items-center gap-2 rounded-full border border-line bg-bg/70 px-2.5 py-1 text-caption text-faint backdrop-blur sm:flex">
             <span>Drag to pan</span>
             <span className="text-line-strong">·</span>
-            <span>Scroll to zoom</span>
+            <span>Ctrl + scroll to zoom</span>
             <span className="text-line-strong">·</span>
             <span>Click a branch to focus</span>
           </div>
