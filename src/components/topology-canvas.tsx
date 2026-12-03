@@ -1301,7 +1301,7 @@ function Tooltip({ tip, layout, width, height }: { tip: Tip; layout: TopologyLay
       body = (
         <>
           <TipTitle icon={<GitBranch className="size-3" />} text={branch.name} mono />
-          <TipRow label="Head" value={branch.short || 'no commits'} mono />
+          <TipRow label="Head" value={branch.sha ? branch.short : 'no commits'} mono />
           <TipRow label="Last update" value={branch.lastUpdate ? timeAgo(branch.lastUpdate) : 'not fetched'} />
           <TipRow label="Protection" value={branch.protected ? 'Protected' : 'Unprotected'} />
           <TipRow
@@ -1450,7 +1450,7 @@ function DetailPanel({ repo, layout, branch, commit, pull, pullNode, onClose, on
         {branch ? (
           <>
             <dl className="space-y-2">
-              <PanelRow label="Head commit" value={<span className="font-mono">{branch.short || 'no commits'}</span>} />
+              <PanelRow label="Head commit" value={<span className="font-mono">{branch.sha ? branch.short : 'no commits'}</span>} />
               <PanelRow
                 label="Last activity"
                 value={branch.lastUpdate ? `${timeAgo(branch.lastUpdate)} · from its pull request` : 'Not fetched'}

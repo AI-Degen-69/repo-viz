@@ -7,7 +7,7 @@ import { getBranchColor } from '../src/lib/branch-color'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
 import { layoutTopology, REMOTE_HEAD_CARD_WIDTH } from '../src/lib/topology'
 import { handleTopologyWheel } from '../src/lib/topology-wheel'
-import type { RepoBranch, RepoMergedPullRequest, RepoModel } from '../src/lib/repo'
+import { shortSha, type RepoBranch, type RepoMergedPullRequest, type RepoModel } from '../src/lib/repo'
 
 const NOW = '2026-11-27T12:00:00.000Z'
 const daysAgo = (days: number) => new Date(Date.parse(NOW) - days * 86_400_000).toISOString()
@@ -710,4 +710,20 @@ test('keeps idle flow motion to one marker and draws static direction cues for o
     }),
   )
   expect(fullyPlacedMarkup).not.toContain('Recent merged PRs without a visible merge commit are not drawn.')
+})
+
+// One formatter decides how a SHA is shortened, and an empty SHA has no short
+// form to print. The canvas, the branch table and the commit list read it, so
+// the rule is asserted once here instead of being compensated for at a call.
+test('an empty commit SHA prints one placeholder, not a blank cell', () => {
+  expect(shortSha('')).toBe('—')
+  expect(shortSha('abcdef1234')).toBe('abcdef1')
+
+  // A clone with no commits has no SHA for its head at all.
+  expect(layoutTopology(repo([branch('main', '')], { commits: [] })).head.short).toBe('—')
+
+  // Every short SHA on the map comes from the one formatter.
+  const layout = layoutTopology(repo([branch('main', ''), branch('feat/x', 'b'.repeat(40))]))
+  for (const node of layout.branches) expect(node.short).toBe(shortSha(node.sha))
+  expect(layout.branches.map((node) => node.short)).toContain('bbbbbbb')
 })
