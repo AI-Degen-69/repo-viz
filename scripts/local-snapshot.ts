@@ -93,15 +93,20 @@ function findRepo(target: string, wanted: string | null): string {
   if (!existsSync(absolute)) usage(`No folder at ${absolute}`)
   if (!statSync(absolute).isDirectory()) usage(`${absolute} is a file. Point at a folder or a clone.`)
 
-  // A clone is read in place, so its own subfolders are never listed.
-  const clones = isClone(absolute)
-    ? []
-    : readdirSync(absolute, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && isClone(join(absolute, entry.name)))
-        .map((entry) => entry.name)
-        .sort()
+  // A clone, or a folder inside one, is read in place, so its subfolders are
+  // never listed. Checking the parent first also keeps a folder that cannot be
+  // listed from failing before its clone is chosen.
+  const targetIsClone = isClone(absolute)
+  const parentIsClone = isClone(dirname(absolute))
+  const clones =
+    targetIsClone || parentIsClone
+      ? []
+      : readdirSync(absolute, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && isClone(join(absolute, entry.name)))
+          .map((entry) => entry.name)
+          .sort()
 
-  const choice = chooseCloneTarget({ isClone: isClone(absolute), parentIsClone: isClone(dirname(absolute)), clones, wanted })
+  const choice = chooseCloneTarget({ isClone: targetIsClone, parentIsClone, clones, wanted })
   if ('dir' in choice) return resolve(absolute, choice.dir)
   if (choice.problem === 'unknown-name') usage(`No clone named "${wanted}" in ${absolute}. Found:\n  ${clones.join('\n  ')}`)
   if (choice.problem === 'ambiguous') usage(`${absolute} holds ${clones.length} clones. Pick one with --repo:\n  ${clones.join('\n  ')}`)
