@@ -1290,7 +1290,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
   )
 }
 
-function Tooltip({ tip, layout, width, height }: { tip: Tip; layout: TopologyLayout; width: number; height: number }) {
+export function Tooltip({ tip, layout, width, height }: { tip: Tip; layout: TopologyLayout; width: number; height: number }) {
   const [kind, ...rest] = tip.id.split(':')
   const key = rest.join(':')
 
@@ -1392,7 +1392,7 @@ type DetailPanelProps = {
   onBack: () => void
 }
 
-function DetailPanel({ repo, layout, branch, commit, pull, pullNode, onClose, onSelect, onFocus, onBack }: DetailPanelProps) {
+export function DetailPanel({ repo, layout, branch, commit, pull, pullNode, onClose, onSelect, onFocus, onBack }: DetailPanelProps) {
   const branchPulls = branch
     ? branch.prNumbers
         .map((number) => repo.pullRequests.find((item) => item.number === number))

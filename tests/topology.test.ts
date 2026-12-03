@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { TopologyCanvas } from '../src/components/topology-canvas'
+import { DetailPanel, Tooltip, TopologyCanvas } from '../src/components/topology-canvas'
 import { getBranchColor } from '../src/lib/branch-color'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
 import { layoutTopology, REMOTE_HEAD_CARD_WIDTH } from '../src/lib/topology'
@@ -726,4 +726,35 @@ test('an empty commit SHA prints one placeholder, not a blank cell', () => {
   const layout = layoutTopology(repo([branch('main', ''), branch('feat/x', 'b'.repeat(40))]))
   for (const node of layout.branches) expect(node.short).toBe(shortSha(node.sha))
   expect(layout.branches.map((node) => node.short)).toContain('bbbbbbb')
+})
+
+
+// A branch with no commits has no head to shorten, so both surfaces that show
+// its head name that state in words. The label used to test for an empty string,
+// which the shared formatter no longer returns.
+test('a branch with no commits says so in the tooltip and the side panel', () => {
+  const empty = repo([branch('main', 'a'.repeat(40)), branch('feature/empty', '')], { commits: [] })
+  const layout = layoutTopology(empty)
+  const node = layout.branches.find((item) => item.name === 'feature/empty')
+
+  const tip = renderToStaticMarkup(
+    createElement(Tooltip, { tip: { id: 'branch:feature/empty', x: 40, y: 40 }, layout, width: 800, height: 600 }),
+  )
+  expect(tip).toContain('no commits')
+
+  const panel = renderToStaticMarkup(
+    createElement(DetailPanel, {
+      repo: empty,
+      layout,
+      branch: node ?? null,
+      commit: null,
+      pull: null,
+      pullNode: null,
+      onClose: () => {},
+      onSelect: () => {},
+      onFocus: () => {},
+      onBack: () => {},
+    }),
+  )
+  expect(panel).toContain('no commits')
 })
