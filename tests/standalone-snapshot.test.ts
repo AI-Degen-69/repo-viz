@@ -7,16 +7,19 @@ import { fileURLToPath } from 'node:url'
 import {
   SNAPSHOT_KIND,
   SNAPSHOT_VERSION,
+  bucketCommitActivity,
   chooseCloneTarget,
   objectSizeKb,
   parseStatusLines,
   parseUpstreamTrack,
   parseWorktreeList,
   repositoryIdentity,
+  resolveDefaultBranch,
 } from '../src/lib/local-snapshot'
 import {
   KIND,
   VERSION,
+  bucketCommitActivity as standaloneBuckets,
   chooseCloneTarget as standaloneCloneTarget,
   isEntryPoint,
   objectSizeKb as standaloneSizeKb,
@@ -25,6 +28,7 @@ import {
   parseUpstreamTrack as standaloneUpstreamTrack,
   parseWorktreeList as standaloneWorktreeList,
   repositoryIdentity as standaloneIdentity,
+  resolveDefaultBranch as standaloneDefaultBranch,
   stripCredentials,
 } from '../public/topology-snapshot.mjs'
 
@@ -169,4 +173,30 @@ test('both generators pick the same clone out of the same folder', () => {
   expect(chooseCloneTarget({ isClone: false, parentIsClone: false, clones: ['a', 'b'], wanted: null })).toEqual({
     problem: 'ambiguous',
   })
+})
+
+// The default branch and the 12-week activity come from each writer's own copy
+// of the same derivation, and both reach the page. A clone must not change
+// shape with the generator that read it, so the copies are compared here.
+test('both generators derive the same default branch and the same activity', () => {
+  const branchCases = [
+    { remoteHead: 'origin/main', branchNames: ['main', 'dev'], checkedOut: 'dev' },
+    { remoteHead: null, branchNames: ['dev', 'master'], checkedOut: 'dev' },
+    { remoteHead: null, branchNames: ['dev'], checkedOut: null },
+    { remoteHead: null, branchNames: [], checkedOut: 'feature/x' },
+    { remoteHead: null, branchNames: [], checkedOut: null },
+    { remoteHead: 'origin/trunk', branchNames: [], checkedOut: null },
+  ]
+  for (const input of branchCases) {
+    expect(standaloneDefaultBranch(input)).toBe(resolveDefaultBranch(input))
+  }
+  expect(resolveDefaultBranch({ remoteHead: null, branchNames: ['dev', 'master'], checkedOut: 'dev' })).toBe('master')
+  expect(resolveDefaultBranch({ remoteHead: null, branchNames: [], checkedOut: null })).toBe('main')
+
+  const now = Date.UTC(2026, 11, 3, 12)
+  const seconds = (weeksAgo: number) => String(Math.floor((now - weeksAgo * 7 * 86_400_000) / 1000))
+  const stamps = [seconds(0), seconds(0), seconds(1), seconds(11), seconds(12), 'garbage', '']
+  expect(standaloneBuckets(stamps, now)).toEqual(bucketCommitActivity(stamps, now))
+  expect(bucketCommitActivity(stamps, now)).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2])
+  expect(standaloneBuckets([], now)).toEqual(new Array(12).fill(0))
 })

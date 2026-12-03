@@ -9,12 +9,14 @@ import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'nod
 import { basename, dirname, join, resolve } from 'node:path'
 
 import {
+  bucketCommitActivity,
   chooseCloneTarget,
   objectSizeKb,
   parseStatusLines,
   parseUpstreamTrack,
   parseWorktreeList,
   repositoryIdentity,
+  resolveDefaultBranch,
   snapshotFile,
 } from '../src/lib/local-snapshot'
 import type { RepoBranch, RepoCommit, RepoModel, RepoWorktree } from '../src/lib/repo'
@@ -151,12 +153,7 @@ function snapshot(repoPath: string): RepoModel {
   const checkedOut = worktreeList.find((worktree) => !worktree.bare && worktree.branch)?.branch ?? null
   const branchNames = branchRecords.map((record) => record.branch)
   // Detached HEAD and clones without a remote still need a sensible default.
-  const defaultBranch =
-    (remoteHead ? remoteHead.replace(/^origin\//, '') : null) ??
-    (branchNames.includes('main') ? 'main' : branchNames.includes('master') ? 'master' : null) ??
-    checkedOut ??
-    branchNames[0] ??
-    'main'
+  const defaultBranch = resolveDefaultBranch({ remoteHead, branchNames, checkedOut })
 
   const branches: RepoBranch[] = branchRecords.map((record) => {
     const track = parseUpstreamTrack(record.track)
@@ -219,16 +216,8 @@ function snapshot(repoPath: string): RepoModel {
       return { sha, message, author, avatarUrl: '', date, url: htmlUrl ? `${htmlUrl}/commit/${sha}` : '' }
     })
 
-  const now = Date.now()
-  const week = 7 * 86_400_000
-  const commitActivity = new Array<number>(12).fill(0)
   const stamps = (git(repoPath, ['log', '--all', '--since=84.days', '--format=%at']) ?? '').split('\n').filter(Boolean)
-  for (const stamp of stamps) {
-    const time = Number(stamp) * 1000
-    if (!Number.isFinite(time)) continue
-    const weeksAgo = Math.floor((now - time) / week)
-    if (weeksAgo >= 0 && weeksAgo < 12) commitActivity[11 - weeksAgo] += 1
-  }
+  const commitActivity = bucketCommitActivity(stamps, Date.now())
 
   const rootShas = (git(repoPath, ['rev-list', '--max-parents=0', 'HEAD']) ?? '').split('\n').filter(Boolean)
   const rootDate = rootShas.length
