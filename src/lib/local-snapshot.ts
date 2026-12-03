@@ -34,6 +34,33 @@ export function snapshotFile(repo: RepoModel): SnapshotFile {
   return { kind: SNAPSHOT_KIND, version: SNAPSHOT_VERSION, repo }
 }
 
+// Both generators accept a clone, a folder of clones, or a folder inside a
+// clone. Which directory they read is one rule, so it lives here and each
+// writer carries a copy pinned by tests/standalone-snapshot.test.ts. `dir` is
+// relative to the target folder: `.` is the folder itself, `..` its parent
+// clone, and a name is one clone below it.
+export type CloneChoice = { dir: string } | { problem: 'none' | 'unknown-name' | 'ambiguous' }
+
+export function chooseCloneTarget(input: {
+  isClone: boolean
+  parentIsClone: boolean
+  clones: string[]
+  wanted: string | null
+}): CloneChoice {
+  if (input.isClone) return { dir: '.' }
+  if (input.parentIsClone) return { dir: '..' }
+  if (input.clones.length === 0) return { problem: 'none' }
+
+  const wanted = input.wanted
+  if (wanted !== null) {
+    const match = input.clones.find((name) => name.toLowerCase() === wanted.toLowerCase())
+    return match ? { dir: match } : { problem: 'unknown-name' }
+  }
+
+  if (input.clones.length === 1) return { dir: input.clones[0] }
+  return { problem: 'ambiguous' }
+}
+
 const sameName = (a: RepoModel, b: RepoModel) => a.fullName.trim().toLowerCase() === b.fullName.trim().toLowerCase()
 
 // A snapshot describes a clone, while the map may already describe the GitHub
