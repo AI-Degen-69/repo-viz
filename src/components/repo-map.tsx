@@ -319,7 +319,7 @@ function BranchTable({ repo }: { repo: RepoModel }) {
                     ) : null}
                   </div>
                 </td>
-                <td className="px-4 py-3 font-mono text-faint">{branch.sha ? shortSha(branch.sha) : '—'}</td>
+                <td className="px-4 py-3 font-mono text-faint">{shortSha(branch.sha)}</td>
                 <td className="px-4 py-3">
                   {repo.local ? (
                     <Badge variant="muted">Local</Badge>

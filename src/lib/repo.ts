@@ -135,8 +135,10 @@ export function timeAgo(value: string | null): string {
   return 'just now'
 }
 
+// One rule for every place a SHA is shortened. An empty SHA has no short form
+// to print, so it reads as a placeholder and never as a blank cell.
 export function shortSha(sha: string): string {
-  return sha.slice(0, 7)
+  return sha ? sha.slice(0, 7) : '—'
 }
 
 export function initials(login: string): string {
