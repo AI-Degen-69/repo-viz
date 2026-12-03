@@ -103,17 +103,23 @@ function resolveRepository(target) {
   const absolute = resolve(target)
   if (!existsSync(absolute)) fail(`No folder at ${absolute}`)
   if (!statSync(absolute).isDirectory()) fail(`${absolute} is a file. Point at a repository folder.`)
-  if (isClone(absolute)) return absolute
-  // A folder that itself is not a clone but whose parent is: accept `repo/src`.
-  if (isClone(dirname(absolute))) return dirname(absolute)
 
-  const clones = readdirSync(absolute, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && isClone(join(absolute, entry.name)))
-    .map((entry) => entry.name)
-    .sort()
+  // A clone, or a folder inside one, is read in place, so its subfolders are
+  // never listed. Checking the parent first also keeps a folder that cannot be
+  // listed from failing before its clone is chosen.
+  const targetIsClone = isClone(absolute)
+  const parentIsClone = isClone(dirname(absolute))
+  const clones =
+    targetIsClone || parentIsClone
+      ? []
+      : readdirSync(absolute, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && isClone(join(absolute, entry.name)))
+          .map((entry) => entry.name)
+          .sort()
 
-  if (clones.length === 0) fail(`No Git repository at ${absolute} and no clones inside it.`)
-  if (clones.length === 1) return join(absolute, clones[0])
+  const choice = chooseCloneTarget({ isClone: targetIsClone, parentIsClone, clones, wanted: null })
+  if ('dir' in choice) return resolve(absolute, choice.dir)
+  if (choice.problem === 'none') fail(`No Git repository at ${absolute} and no clones inside it.`)
   fail(
     `${absolute} holds ${clones.length} clones. Run the generator inside the one you want, for example:\n` +
       clones.map((name) => `  node topology-snapshot.mjs "${join(absolute, name)}"`).join('\n'),
@@ -199,10 +205,25 @@ export function parseStatus(text) {
 }
 
 // ---------------------------------------------------------------------------
-// identity and size
+// which clone to read, identity and size
 //
-// Copies as well: these decide the values the page matches a snapshot on, so
-// tests/standalone-snapshot.test.ts pins them to src/lib/local-snapshot.ts.
+// Copies as well: these decide the folder the generator scans and the values
+// the page matches a snapshot on, so tests/standalone-snapshot.test.ts pins
+// them to src/lib/local-snapshot.ts.
+
+// `dir` is relative to the target folder: `.` is the folder itself, `..` its
+// parent clone, and a name is one clone below it.
+export function chooseCloneTarget(input) {
+  if (input.isClone) return { dir: '.' }
+  if (input.parentIsClone) return { dir: '..' }
+  if (input.clones.length === 0) return { problem: 'none' }
+  if (input.wanted !== null && input.wanted !== undefined) {
+    const match = input.clones.find((name) => name.toLowerCase() === input.wanted.toLowerCase())
+    return match ? { dir: match } : { problem: 'unknown-name' }
+  }
+  if (input.clones.length === 1) return { dir: input.clones[0] }
+  return { problem: 'ambiguous' }
+}
 
 export function repositoryIdentity(github, folderName) {
   const owner = github?.owner ?? 'local'

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import {
   SNAPSHOT_KIND,
   SNAPSHOT_VERSION,
+  chooseCloneTarget,
   objectSizeKb,
   parseStatusLines,
   parseUpstreamTrack,
@@ -16,6 +17,7 @@ import {
 import {
   KIND,
   VERSION,
+  chooseCloneTarget as standaloneCloneTarget,
   isEntryPoint,
   objectSizeKb as standaloneSizeKb,
   parseGitHubRemote,
@@ -140,4 +142,31 @@ test('both writers name and size a clone without a GitHub remote the same way', 
   expect(standaloneSizeKb(objectCounts)).toBe(objectSizeKb(objectCounts))
   expect(standaloneSizeKb(objectCounts)).toBe(6144)
   expect(standaloneSizeKb('')).toBe(objectSizeKb(''))
+})
+
+// Both generators read a clone, or a folder of clones, and the README offers
+// them as two forms of the same scanner. The clone they pick is therefore one
+// rule, not two: pointing either at `repo/src` has to scan `repo`. The rule is
+// pure so it can be compared without a Git install or a temporary tree.
+test('both generators pick the same clone out of the same folder', () => {
+  const cases = [
+    // The target is already a clone.
+    { isClone: true, parentIsClone: true, clones: ['a', 'b'], wanted: null },
+    // A subfolder of a clone: the case the bun scanner used to reject.
+    { isClone: false, parentIsClone: true, clones: [], wanted: null },
+    { isClone: false, parentIsClone: false, clones: ['only'], wanted: null },
+    { isClone: false, parentIsClone: false, clones: ['a', 'b'], wanted: 'B' },
+    { isClone: false, parentIsClone: false, clones: ['a', 'b'], wanted: 'zz' },
+    { isClone: false, parentIsClone: false, clones: ['a', 'b'], wanted: null },
+    { isClone: false, parentIsClone: false, clones: [], wanted: null },
+  ]
+
+  for (const input of cases) {
+    expect(standaloneCloneTarget(input)).toEqual(chooseCloneTarget(input))
+  }
+
+  expect(chooseCloneTarget({ isClone: false, parentIsClone: true, clones: [], wanted: null })).toEqual({ dir: '..' })
+  expect(chooseCloneTarget({ isClone: false, parentIsClone: false, clones: ['a', 'b'], wanted: null })).toEqual({
+    problem: 'ambiguous',
+  })
 })

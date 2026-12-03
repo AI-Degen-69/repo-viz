@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'nod
 import { basename, dirname, join, resolve } from 'node:path'
 
 import {
+  chooseCloneTarget,
   objectSizeKb,
   parseStatusLines,
   parseUpstreamTrack,
@@ -91,24 +92,25 @@ function findRepo(target: string, wanted: string | null): string {
   const absolute = resolve(target)
   if (!existsSync(absolute)) usage(`No folder at ${absolute}`)
   if (!statSync(absolute).isDirectory()) usage(`${absolute} is a file. Point at a folder or a clone.`)
-  if (isClone(absolute)) return absolute
 
-  const clones = readdirSync(absolute, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && isClone(join(absolute, entry.name)))
-    .map((entry) => entry.name)
-    .sort()
+  // A clone, or a folder inside one, is read in place, so its subfolders are
+  // never listed. Checking the parent first also keeps a folder that cannot be
+  // listed from failing before its clone is chosen.
+  const targetIsClone = isClone(absolute)
+  const parentIsClone = isClone(dirname(absolute))
+  const clones =
+    targetIsClone || parentIsClone
+      ? []
+      : readdirSync(absolute, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && isClone(join(absolute, entry.name)))
+          .map((entry) => entry.name)
+          .sort()
 
-  if (clones.length === 0) usage(`No git clones in ${absolute}.`)
-
-  if (wanted) {
-    const match = clones.find((name) => name.toLowerCase() === wanted.toLowerCase())
-    if (!match) usage(`No clone named "${wanted}" in ${absolute}. Found:\n  ${clones.join('\n  ')}`)
-    return join(absolute, match)
-  }
-
-  if (clones.length === 1) return join(absolute, clones[0])
-
-  usage(`${absolute} holds ${clones.length} clones. Pick one with --repo:\n  ${clones.join('\n  ')}`)
+  const choice = chooseCloneTarget({ isClone: targetIsClone, parentIsClone, clones, wanted })
+  if ('dir' in choice) return resolve(absolute, choice.dir)
+  if (choice.problem === 'unknown-name') usage(`No clone named "${wanted}" in ${absolute}. Found:\n  ${clones.join('\n  ')}`)
+  if (choice.problem === 'ambiguous') usage(`${absolute} holds ${clones.length} clones. Pick one with --repo:\n  ${clones.join('\n  ')}`)
+  usage(`No git clones in ${absolute}.`)
 }
 
 function parseGitHubRemote(url: string | null): { owner: string; name: string } | null {
