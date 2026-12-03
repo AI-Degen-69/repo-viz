@@ -225,6 +225,40 @@ export function objectSizeKb(objectCounts: string): number {
   return packSize + looseSize
 }
 
+// The branch the map marks Default. A detached HEAD and a clone without a
+// remote still need one, and both writers have to answer the same way or the
+// same clone changes shape with the generator that read it.
+export function resolveDefaultBranch(input: {
+  remoteHead: string | null
+  branchNames: string[]
+  checkedOut: string | null
+}): string {
+  const fromRemote = input.remoteHead ? input.remoteHead.replace(/^origin\//, '') : null
+  const names = input.branchNames
+  return (
+    fromRemote ??
+    (names.includes('main') ? 'main' : names.includes('master') ? 'master' : null) ??
+    input.checkedOut ??
+    names[0] ??
+    'main'
+  )
+}
+
+// GitHub reports twelve weekly buckets, newest last. A clone has only commit
+// timestamps, so they are bucketed here: index 11 is the current week and index
+// 0 the oldest, the same order the GitHub endpoint returns.
+export function bucketCommitActivity(stamps: string[], now: number): number[] {
+  const week = 7 * 86_400_000
+  const buckets = new Array<number>(12).fill(0)
+  for (const stamp of stamps) {
+    const time = Number(stamp) * 1000
+    if (!Number.isFinite(time)) continue
+    const weeksAgo = Math.floor((now - time) / week)
+    if (weeksAgo >= 0 && weeksAgo < 12) buckets[11 - weeksAgo] += 1
+  }
+  return buckets
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 

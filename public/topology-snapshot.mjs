@@ -231,6 +231,32 @@ export function repositoryIdentity(github, folderName) {
   return { owner, name, fullName: `${owner}/${name}` }
 }
 
+export function resolveDefaultBranch(input) {
+  const fromRemote = input.remoteHead ? input.remoteHead.replace(/^origin\//, '') : null
+  const names = input.branchNames
+  return (
+    fromRemote ??
+    (names.includes('main') ? 'main' : names.includes('master') ? 'master' : null) ??
+    input.checkedOut ??
+    names[0] ??
+    'main'
+  )
+}
+
+// GitHub reports twelve weekly buckets, newest last. Index 11 is the current
+// week and index 0 the oldest, the same order the GitHub endpoint returns.
+export function bucketCommitActivity(stamps, now) {
+  const week = 7 * 86_400_000
+  const buckets = new Array(12).fill(0)
+  for (const stamp of stamps) {
+    const time = Number(stamp) * 1000
+    if (!Number.isFinite(time)) continue
+    const weeksAgo = Math.floor((now - time) / week)
+    if (weeksAgo >= 0 && weeksAgo < 12) buckets[11 - weeksAgo] += 1
+  }
+  return buckets
+}
+
 export function objectSizeKb(objectCounts) {
   const text = String(objectCounts || '')
   const packSize = Number(text.match(/^size-pack:\s*(\d+)/m)?.[1] ?? 0)
@@ -266,12 +292,7 @@ function snapshot(repoPath, options) {
   const checkedOut = worktreeList.find((worktree) => !worktree.bare && worktree.branch)?.branch ?? null
   const branchNames = branchRecords.map((record) => record.branch)
   // Detached HEAD and clones without a remote still need a sensible default.
-  const defaultBranch =
-    (remoteHead ? remoteHead.replace(/^origin\//, '') : null) ??
-    (branchNames.includes('main') ? 'main' : branchNames.includes('master') ? 'master' : null) ??
-    checkedOut ??
-    branchNames[0] ??
-    'main'
+  const defaultBranch = resolveDefaultBranch({ remoteHead, branchNames, checkedOut })
 
   const branches = branchRecords.map((record) => {
     const track = parseUpstreamTrack(record.track)
@@ -341,16 +362,8 @@ function snapshot(repoPath, options) {
       return { sha, message, author, avatarUrl: '', date, url: htmlUrl ? `${htmlUrl}/commit/${sha}` : '' }
     })
 
-  const now = Date.now()
-  const week = 7 * 86_400_000
-  const commitActivity = new Array(12).fill(0)
   const stamps = (git(repoPath, ['log', '--all', '--since=84.days', '--format=%at']) ?? '').split('\n').filter(Boolean)
-  for (const stamp of stamps) {
-    const time = Number(stamp) * 1000
-    if (!Number.isFinite(time)) continue
-    const weeksAgo = Math.floor((now - time) / week)
-    if (weeksAgo >= 0 && weeksAgo < 12) commitActivity[11 - weeksAgo] += 1
-  }
+  const commitActivity = bucketCommitActivity(stamps, Date.now())
 
   const rootShas = (git(repoPath, ['rev-list', '--max-parents=0', 'HEAD']) ?? '').split('\n').filter(Boolean)
   const rootDate = rootShas.length
