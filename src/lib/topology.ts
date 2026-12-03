@@ -10,7 +10,7 @@
 //    drawn with a dashed connector. GitHub's branch list has no merge-base, so
 //    the map does not invent a fork point on the timeline.
 
-import type { RepoMergedPullRequest, RepoModel, RepoPullRequest } from './repo'
+import { shortSha, type RepoMergedPullRequest, type RepoModel, type RepoPullRequest } from './repo'
 
 export type TopologySelection =
   | { kind: 'branch'; name: string }
@@ -167,8 +167,6 @@ const VISIBLE_BRANCHES = 18
 const DENSE_AFTER = 12
 const MAX_PULL_MARKERS = 2
 const STALE_MS = 30 * 86_400_000
-
-const shortSha = (sha: string) => (sha ? sha.slice(0, 7) : '—')
 
 // The branch leaves the spine with a short curve, then runs to its head.
 function branchPath(forkX: number, spineY: number, laneY: number, headX: number): string {
