@@ -9,6 +9,7 @@ import {
   SNAPSHOT_VERSION,
   bucketCommitActivity,
   chooseCloneTarget,
+  normalizePath,
   objectSizeKb,
   parseStatusLines,
   parseUpstreamTrack,
@@ -22,6 +23,7 @@ import {
   bucketCommitActivity as standaloneBuckets,
   chooseCloneTarget as standaloneCloneTarget,
   isEntryPoint,
+  normalizePath as standaloneNormalizePath,
   objectSizeKb as standaloneSizeKb,
   parseGitHubRemote,
   parseStatus,
@@ -121,6 +123,29 @@ test('the standalone generator never writes a credential into a snapshot', () =>
   expect(stripCredentials('https://user:ghp_secret@github.com/o/n.git')).toBe('https://github.com/o/n.git')
   expect(stripCredentials('git@github.com:o/n.git')).toBe('git@github.com:o/n.git')
   expect(stripCredentials(null)).toBeNull()
+})
+
+// A snapshot can end up in a repository or on an issue, so a redacted run must
+// hide the same facts the same way. The rule is shared and the standalone file
+// carries a copy, so both are compared here.
+test('both writers redact an absolute path the same way', () => {
+  const cases = [
+    'C:/Users/Tiger/projects/repo-viz',
+    'C:\\Users\\Tiger\\projects\\repo-viz',
+    '/home/tiger/projects/repo-viz',
+    '/home/tiger/projects/repo-viz/',
+    'C:/Users/Tiger/projects/repo-viz/',
+    '/',
+    '',
+    'repo-viz',
+  ]
+  for (const input of cases) {
+    expect(standaloneNormalizePath(input, true)).toBe(normalizePath(input, true))
+    expect(normalizePath(input, false)).toBe(input)
+  }
+  expect(normalizePath('C:/Users/Tiger/projects/repo-viz', true)).toBe('<redacted>/repo-viz')
+  expect(normalizePath('/home/tiger/projects/repo-viz', true)).toBe('<redacted>/repo-viz')
+  expect(normalizePath('', true)).toBe('<redacted>/repository')
 })
 
 // The page matches a snapshot to a map by fullName, and sizeKb feeds the
