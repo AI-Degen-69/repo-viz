@@ -134,11 +134,12 @@ export function parseGitHubRemote(url) {
   return { owner: match[1], name: match[2] }
 }
 
-function normalizePath(path, redact) {
+export function normalizePath(path, redact) {
   if (!redact) return path
   // Redaction keeps only the final folder name: no drive letter, no home
   // directory, and no absolute path fragments from any platform.
-  return `<redacted>/${basename(String(path).replace(/[\\/]+$/, '')) || 'repository'}`
+  const folder = String(path).replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''
+  return `<redacted>/${folder || 'repository'}`
 }
 
 // ---------------------------------------------------------------------------

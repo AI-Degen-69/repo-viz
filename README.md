@@ -49,7 +49,8 @@ Hero form → GET /api/repo?url=... → Worker + Hono → GitHub REST
 - `public/topology-snapshot.mjs` — dependency-free generator users download and
   run inside a clone. Read-only git commands, `--redact`, writes
   `topology-snapshot.json`.
-- `scripts/local-snapshot.ts` — bun-based variant of the same scanner. Both write
+- `scripts/local-snapshot.ts` — bun-based variant of the same scanner, with
+  absolute paths and remote URLs redacted by default (`--no-redact` keeps them). Both write
   the same `RepoModel` plus a `local` block; load it with "Connect a local
   snapshot".
 - `src/sections/Hero.tsx` — the `Insert GitHub repo link here...` field.
