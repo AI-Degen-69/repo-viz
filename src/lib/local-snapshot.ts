@@ -198,6 +198,15 @@ export function parseStatusLines(text: string): { path: string; status: string }
     })
 }
 
+// A snapshot can be committed or pasted into an issue, so a writer may replace
+// an absolute path with a placeholder. Only the final folder name survives: no
+// drive letter, no home directory, and no path fragment from any platform.
+export function normalizePath(path: string, redact: boolean): string {
+  if (!redact) return path
+  const folder = String(path).replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''
+  return `<redacted>/${folder || 'repository'}`
+}
+
 // The page matches a snapshot to a map by fullName, so both writers have to
 // derive one identity: a remote-less clone has no GitHub owner, and a folder
 // name would make the identity depend on where the clone sits on disk.

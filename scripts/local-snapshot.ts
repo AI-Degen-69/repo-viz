@@ -2,7 +2,7 @@
 // one JSON snapshot in the RepoModel shape. The file never leaves this machine
 // unless its owner opens it in the page.
 //
-//   bun run snapshot <projects-folder-or-repo> [--repo <name>] [-o <file>]
+//   bun run snapshot <projects-folder-or-repo> [--repo <name>] [-o <file>] [--no-redact]
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -11,6 +11,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import {
   bucketCommitActivity,
   chooseCloneTarget,
+  normalizePath,
   objectSizeKb,
   parseStatusLines,
   parseUpstreamTrack,
@@ -26,13 +27,15 @@ const RECENT_COMMITS = 12
 
 type Options = {
   target: string
+  redact: boolean
   repo: string | null
   out: string | null
 }
 
 function usage(message?: string): never {
   if (message) console.error(`\n${message}\n`)
-  console.error('Usage: bun run snapshot <projects-folder-or-repo> [--repo <name>] [-o <file>]\n')
+  console.error('Usage: bun run snapshot <projects-folder-or-repo> [--repo <name>] [-o <file>] [--no-redact]\n')
+  console.error('Absolute paths are redacted by default. Pass --no-redact to keep them.\n')
   process.exit(1)
 }
 
@@ -40,10 +43,19 @@ function parseArgs(argv: string[]): Options {
   let target: string | null = null
   let repo: string | null = null
   let out: string | null = null
+  let redact = true
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === '-h' || arg === '--help') usage()
+    if (arg === '--redact') {
+      redact = true
+      continue
+    }
+    if (arg === '--no-redact') {
+      redact = false
+      continue
+    }
     if (arg === '--repo') {
       repo = argv[index + 1] ?? usage('--repo needs a clone name.')
       index += 1
@@ -60,7 +72,7 @@ function parseArgs(argv: string[]): Options {
   }
 
   if (!target) usage('Point at a projects folder or a local clone.')
-  return { target, repo, out }
+  return { target, repo, out, redact }
 }
 
 // A remote can carry credentials (`https://user:token@host/owner/name.git`).
@@ -123,7 +135,7 @@ function parseGitHubRemote(url: string | null): { owner: string; name: string } 
   return { owner: match[1], name: match[2] }
 }
 
-function snapshot(repoPath: string): RepoModel {
+function snapshot(repoPath: string, redact: boolean): RepoModel {
   const origin = git(repoPath, ['config', '--get', 'remote.origin.url'])
   const github = parseGitHubRemote(origin)
   // Identity must not depend on where the clone sits on disk: `local` is what
@@ -183,7 +195,7 @@ function snapshot(repoPath: string): RepoModel {
     const lastCommit = worktree.bare ? null : git(worktree.path, ['log', '-1', '--format=%aI'])
 
     return {
-      path: worktree.path,
+      path: normalizePath(worktree.path, redact),
       branch: worktree.branch,
       head: worktree.head,
       detached: worktree.detached,
@@ -198,7 +210,9 @@ function snapshot(repoPath: string): RepoModel {
     }
   })
 
-  const primary = worktrees.find((worktree) => !worktree.bare)
+  // The status files are keyed by the raw porcelain path, so the primary is
+  // looked up there rather than through the redacted worktree list.
+  const primary = worktreeList.find((worktree) => !worktree.bare)
   const dirtyFiles = (primary ? (statusByPath.get(primary.path) ?? []) : []).slice(0, MAX_DIRTY_FILES)
 
   const stashes = (git(repoPath, ['stash', 'list']) ?? '').split('\n').filter(Boolean).length
@@ -264,7 +278,7 @@ function snapshot(repoPath: string): RepoModel {
     archived: false,
     fork: remotes.includes('upstream'),
     isPrivate: false,
-    cloneUrl: stripCredentials(origin) ?? repoPath,
+    cloneUrl: redact ? htmlUrl || '<redacted>' : (stripCredentials(origin) ?? repoPath),
     branches,
     pullRequests: [],
     languages: [],
@@ -273,7 +287,7 @@ function snapshot(repoPath: string): RepoModel {
     commitActivity,
     local: {
       scannedAt: new Date().toISOString(),
-      root: repoPath,
+      root: normalizePath(repoPath, redact),
       upstream: upstream || null,
       stashes,
       dirtyFiles,
@@ -285,7 +299,7 @@ function snapshot(repoPath: string): RepoModel {
 function main() {
   const options = parseArgs(process.argv.slice(2))
   const repoPath = findRepo(options.target, options.repo)
-  const repo = snapshot(repoPath)
+  const repo = snapshot(repoPath, options.redact)
   const out = options.out
     ? resolve(options.out)
     : join(process.cwd(), `${repo.name}.snapshot.json`)
@@ -296,7 +310,8 @@ function main() {
   const local = repo.local
   const dirty = local?.worktrees.reduce((total, worktree) => total + worktree.dirty, 0) ?? 0
   console.log(`\n${repo.fullName} — local snapshot`)
-  console.log(`  root       ${repoPath}`)
+  console.log(`  root       ${local?.root ?? repoPath}`)
+  console.log(`  paths      ${options.redact ? 'redacted to <redacted>/<folder>' : 'absolute'}`)
   console.log(`  worktrees  ${local?.worktrees.length ?? 0}`)
   console.log(`  branches   ${repo.branches.length}`)
   console.log(`  dirty      ${dirty} file${dirty === 1 ? '' : 's'}`)
