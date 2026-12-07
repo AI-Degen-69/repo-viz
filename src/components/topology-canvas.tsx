@@ -29,6 +29,7 @@ import { counted, timeAgo, type RepoModel, type RepoPullRequest } from '../lib/r
 import { handleTopologyWheel } from '../lib/topology-wheel'
 import {
   branchUrl,
+  COMMIT_NODE_RADIUS,
   layoutTopology,
   REMOTE_HEAD_CARD_HEIGHT,
   REMOTE_HEAD_CARD_WIDTH,
@@ -39,6 +40,7 @@ import {
   type TopologyLayout,
   type TopologyPullNode,
   type TopologyCheckout,
+  type TopologyArrow,
   type TopologySelection,
 } from '../lib/topology'
 
@@ -82,10 +84,11 @@ function readMotionPreference(): MotionPreference {
 type TopologyCanvasProps = {
   repo: RepoModel
   live: boolean
+  sample?: boolean
   fetchedAt: string | null
 }
 
-export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
+export function TopologyCanvas({ repo, live, sample = false, fetchedAt }: TopologyCanvasProps) {
   // Progressive disclosure: a 100-branch repository opens with the branches
   // that carry activity and offers the rest on request.
   const [expanded, setExpanded] = useState(false)
@@ -341,12 +344,6 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
       : null
   const selectedCommit =
     selection?.kind === 'commit' ? (layout.commits.find((commit) => commit.sha === selection.sha) ?? null) : null
-  const selectedMergedPull = selectedCommit
-    ? layout.mergedPulls.find((pull) => pull.mergeCommitSha === selectedCommit.sha)
-    : null
-  const selectedMergedEdge = selectedMergedPull
-    ? layout.mergedPullEdges.find((edge) => edge.number === selectedMergedPull.number)
-    : null
 
   const highlightedBranch = selectedBranch?.name ?? selectedPullNode?.branch ?? null
   const highlightedPull = selectedPull?.number ?? null
@@ -410,7 +407,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   })
 
   const localOnly = Boolean(repo.local) && !live
-  const sourceLabel = localOnly ? 'Local snapshot' : live ? 'Live from GitHub' : 'Sample data'
+  const sourceLabel = sample ? 'Sample data' : localOnly ? 'Local snapshot' : live ? 'Live from GitHub' : 'Sample data'
   const identity = repo.local?.root ?? `github.com/${repo.fullName}`
 
   return (
@@ -431,7 +428,8 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
           ) : (
             <span className="truncate font-mono text-body-sm text-dim">{identity}</span>
           )}
-          <Badge variant={localOnly ? 'warning' : live ? 'success' : 'muted'}>{sourceLabel}</Badge>
+          <Badge variant={sample ? 'muted' : localOnly ? 'warning' : live ? 'success' : 'muted'}>{sourceLabel}</Badge>
+          {sample && repo.local ? <Badge variant="warning">Local snapshot</Badge> : null}
           <span className="text-label text-faint">
             {counted(layout.counts.branches, repo.truncated?.branches, 'branch', 'branches')} ·{' '}
             {counted(layout.counts.pulls, repo.truncated?.pullRequests, 'open PR', 'open PRs')}
@@ -498,36 +496,6 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
                   <stop offset="0.8" stopColor="rgb(255 181 71 / 0.8)" />
                   <stop offset="1" stopColor="rgb(255 122 69 / 0.45)" />
                 </linearGradient>
-                <marker id="topo-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-                  <path d="M0,0 L7,4 L0,8 Z" fill="rgb(255 181 71 / 0.75)" />
-                </marker>
-                <marker
-                  id="topo-merged-arrow"
-                  viewBox="0 0 8 8"
-                  refX="7"
-                  refY="4"
-                  markerWidth="7"
-                  markerHeight="7"
-                  orient="auto"
-                >
-                  <path d="M0,0 L7,4 L0,8 Z" fill="#8ee0c4" />
-                </marker>
-                {layout.branchEdges.map((edge, index) =>
-                  edge.dashed ? null : (
-                    <marker
-                      key={`branch-arrow:${edge.branch}`}
-                      id={`topo-branch-arrow-${index}`}
-                      viewBox="0 0 8 8"
-                      refX="7"
-                      refY="4"
-                      markerWidth="7"
-                      markerHeight="7"
-                      orient="auto"
-                    >
-                      <path d="M0,0 L7,4 L0,8 Z" fill={getBranchColor(edge.branch, layout.defaultBranch)} />
-                    </marker>
-                  ),
-                )}
               </defs>
 
               {/* The central spine: the default branch, flowing left to right. */}
@@ -554,99 +522,125 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
               <line
                 x1={layout.startX}
                 y1={layout.spineY}
-                x2={layout.endX}
+                x2={layout.endX - COMMIT_NODE_RADIUS}
                 y2={layout.spineY}
                 stroke="url(#topo-spine)"
                 strokeWidth={2.6}
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
                 data-flow="timeline"
-                markerEnd="url(#topo-arrow)"
               />
+              {motionActive ? null : <ArrowGroup arrows={layout.spineArrows} fill="#ffb547" opacity={0.85} />}
               {motionActive ? (
-                <FlowMarker
+                <FlowArrows
                   flow="timeline"
-                  d={`M ${layout.startX} ${layout.spineY} L ${layout.endX} ${layout.spineY}`}
+                  d={`M ${layout.startX} ${layout.spineY} L ${layout.endX - COMMIT_NODE_RADIUS} ${layout.spineY}`}
                   color="#fff1d2"
+                  duration={11}
+                  count={3}
+                  opacity={0.9}
                 />
               ) : null}
 
               {/* Branch paths, then their pull-request links back to the target. */}
-              {layout.branchEdges.map((edge, index) => {
+              {layout.branchEdges.map((edge) => {
                 const active = edge.branch === focusBranch
                 const muted = Boolean(focusBranch) && !active
                 return (
-                  <path
-                    key={edge.id}
-                    data-flow={`branch:${edge.branch}`}
-                    className={edge.dashed ? 'flow-static' : undefined}
-                    d={edge.d}
-                    fill="none"
-                    stroke={getBranchColor(edge.branch, layout.defaultBranch)}
-                    opacity={active ? 0.9 : muted ? 0.14 : 0.4}
-                    strokeWidth={active ? 2 : 1}
-                    strokeDasharray={edge.dashed ? '3 7' : undefined}
-                    strokeLinecap="round"
-                    vectorEffect="non-scaling-stroke"
-                    markerEnd={!edge.dashed ? `url(#topo-branch-arrow-${index})` : undefined}
-                  />
-                )
-              })}
-              {motionActive
-                ? layout.branchEdges
-                    .filter((edge) => !edge.dashed && edge.branch === focusBranch)
-                    .map((edge) => (
-                      <FlowMarker
-                        key={`flow-marker:${edge.branch}`}
+                  <g key={edge.id}>
+                    <path
+                      data-flow={`branch:${edge.branch}`}
+                      className={edge.dashed ? 'flow-static' : undefined}
+                      d={edge.d}
+                      fill="none"
+                      stroke={getBranchColor(edge.branch, layout.defaultBranch)}
+                      opacity={active ? 0.9 : muted ? 0.14 : 0.4}
+                      strokeWidth={active ? 2 : 1}
+                      strokeDasharray={edge.dashed ? '3 7' : undefined}
+                      strokeLinecap="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    {motionActive ? (
+                      <FlowArrows
                         flow={`branch:${edge.branch}`}
                         d={edge.d}
                         color={getBranchColor(edge.branch, layout.defaultBranch)}
+                        duration={7}
+                        opacity={active ? 0.95 : muted ? 0.16 : 0.7}
                       />
-                    ))
-                : null}
+                    ) : (
+                      <ArrowGroup
+                        arrows={edge.arrows}
+                        fill={getBranchColor(edge.branch, layout.defaultBranch)}
+                        opacity={active ? 1 : muted ? 0.18 : 0.75}
+                      />
+                    )}
+                  </g>
+                )
+              })}
 
               {layout.pullEdges.map((edge) => {
                 const active = focusPull === edge.number
                 const muted = Boolean(focusPull) && !active
                 return (
-                  <path
-                    key={edge.id}
-                    data-flow={`open-pull:${edge.number}`}
-                    className="flow-static"
-                    d={edge.d}
-                    fill="none"
-                    stroke={
-                      active ? 'rgb(255 181 71 / 0.95)' : muted ? 'rgb(255 181 71 / 0.08)' : 'rgb(255 181 71 / 0.2)'
-                    }
-                    strokeWidth={active ? 1.6 : 1}
-                    strokeDasharray="3 5"
-                    strokeLinecap="round"
-                    vectorEffect="non-scaling-stroke"
-                    markerEnd={active ? 'url(#topo-arrow)' : undefined}
-                  />
+                  <g key={edge.id}>
+                    <path
+                      data-flow={`open-pull:${edge.number}`}
+                      className="flow-static"
+                      d={edge.d}
+                      fill="none"
+                      stroke={
+                        active ? 'rgb(255 181 71 / 0.95)' : muted ? 'rgb(255 181 71 / 0.08)' : 'rgb(255 181 71 / 0.2)'
+                      }
+                      strokeWidth={active ? 1.6 : 1}
+                      strokeDasharray="3 5"
+                      strokeLinecap="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    {motionActive ? (
+                      <FlowArrows
+                        flow={`open-pull:${edge.number}`}
+                        d={edge.d}
+                        color="#ffb547"
+                        duration={6}
+                        opacity={active ? 0.95 : muted ? 0.14 : 0.55}
+                      />
+                    ) : (
+                      <ArrowGroup
+                        arrows={edge.arrows}
+                        fill="#ffb547"
+                        opacity={active ? 0.95 : muted ? 0.12 : 0.5}
+                      />
+                    )}
+                  </g>
                 )
               })}
 
               {layout.mergedPullEdges.map((edge) => (
-                <path
-                  key={edge.id}
-                  data-flow={`merged-pull:${edge.number}`}
-                  d={edge.d}
-                  fill="none"
-                  stroke="#8ee0c4"
-                  strokeWidth={1.5}
-                  strokeLinecap="round"
-                  vectorEffect="non-scaling-stroke"
-                  markerEnd="url(#topo-merged-arrow)"
-                />
+                <g key={edge.id}>
+                  <path
+                    data-flow={`merged-pull:${edge.number}`}
+                    d={edge.d}
+                    fill="none"
+                    stroke="#8ee0c4"
+                    strokeWidth={1.5}
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {motionActive ? (
+                    <FlowArrows
+                      flow={`merged-pull:${edge.number}`}
+                      d={edge.d}
+                      color="#8ee0c4"
+                      duration={3}
+                      count={1}
+                      opacity={0.9}
+                    />
+                  ) : (
+                    <ArrowGroup arrows={edge.arrows} fill="#8ee0c4" opacity={0.9} />
+                  )}
+                </g>
               ))}
-              {motionActive && selectedMergedEdge ? (
-                <FlowMarker
-                  flow={`merged-pull:${selectedMergedEdge.number}`}
-                  d={selectedMergedEdge.d}
-                  color="#8ee0c4"
-                />
-              ) : null}
 
               {/* Dashed connector between the remote HEAD card and the head node. */}
               <line
@@ -967,7 +961,7 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
               : 'Selection shows what you are viewing, not your local checkout.'}
           </span>
           {layout.unplacedMergedPulls > 0 ? (
-            <span>Recent merged PRs without a visible merge commit are not drawn.</span>
+            <span>Merged PRs without room on the map are not drawn.</span>
           ) : null}
           <span className="ml-auto flex items-center gap-1">
             <Lock className="size-2.5" /> Read-only
@@ -978,11 +972,67 @@ export function TopologyCanvas({ repo, live, fetchedAt }: TopologyCanvasProps) {
   )
 }
 
-function FlowMarker({ flow, d, color }: { flow: string; d: string; color: string }) {
+// Fixed direction cues along an edge. A marker on the path end would sit under
+// the node circle at the destination, so the layout places these at quartiles.
+// The head is barbed so it reads as one direction, not as a symmetric triangle.
+const ARROW_HEAD = 'M 0 0 L -9 -4.6 L -4.6 0 L -9 4.6 Z'
+
+function ArrowGroup({ arrows, fill, opacity = 1 }: { arrows: TopologyArrow[]; fill: string; opacity?: number }) {
+  if (arrows.length === 0) return null
   return (
-    <circle data-flow-marker={flow} r={2.5} fill={color} pointerEvents="none" aria-hidden="true">
-      <animateMotion path={d} dur="1.6s" repeatCount="1" fill="freeze" />
-    </circle>
+    <g fill={fill} opacity={opacity} aria-hidden="true">
+      {arrows.map((arrow) => (
+        <path
+          key={`${Math.round(arrow.x)}:${Math.round(arrow.y)}`}
+          d={ARROW_HEAD}
+          transform={`translate(${arrow.x} ${arrow.y}) rotate(${arrow.angle})`}
+        />
+      ))}
+    </g>
+  )
+}
+
+// Copies of the one-way arrowhead that travel the whole line and loop, so a
+// line reads as a flow. `rotate="auto"` keeps each head on the line's tangent.
+// Negative begin values start the copies mid-cycle, which spaces the stream
+// evenly instead of firing them together.
+function FlowArrows({
+  flow,
+  d,
+  color,
+  duration,
+  count = 2,
+  opacity = 1,
+}: {
+  flow: string
+  d: string
+  color: string
+  duration: number
+  count?: number
+  opacity?: number
+}) {
+  return (
+    <>
+      {Array.from({ length: count }, (_, index) => (
+        <path
+          key={`${flow}:${index}`}
+          data-flow-arrow={flow}
+          d={ARROW_HEAD}
+          fill={color}
+          opacity={opacity}
+          pointerEvents="none"
+          aria-hidden="true"
+        >
+          <animateMotion
+            path={d}
+            dur={`${duration}s`}
+            begin={`${(-duration * index) / count}s`}
+            repeatCount="indefinite"
+            rotate="auto"
+          />
+        </path>
+      ))}
+    </>
   )
 }
 
@@ -1017,9 +1067,9 @@ function CommitNode({
             'round block rounded-full transition-transform',
             motionActive && selected && 'selection-halo',
             commit.isHead
-              ? 'size-[11px] border-2 border-brand bg-brand/60 shadow-[0_0_0_5px_rgb(255_122_69/0.14)]'
+              ? 'size-[11px] border-2 border-brand bg-brand shadow-[0_0_0_5px_rgb(255_122_69/0.14)]'
               : selected
-                ? 'size-[9px] border-2 border-brand-2 bg-brand-2/60'
+                ? 'size-[9px] border-2 border-brand-2 bg-brand-2'
                 : 'size-[7px] border border-line-strong bg-[#0a0807] hover:border-brand-2 hover:bg-brand-2/40',
           )}
           style={{ color: commit.isHead ? 'var(--color-brand)' : 'var(--color-brand-2)' }}
@@ -1091,17 +1141,19 @@ function BranchNode({
         )}
         style={{ borderColor: color, color }}
       />
-      <span className={cn('block min-w-0 max-w-[268px]', !showLabel && 'hidden')}>
-        <span className="flex flex-wrap items-center gap-1">
+      <span className={cn('block h-9 w-[268px] shrink-0 overflow-hidden', !showLabel && 'hidden')}>
+        <span className="flex w-full items-center gap-1 overflow-hidden whitespace-nowrap">
           <span
             className={cn(
-              'max-w-[252px] truncate font-mono text-label leading-tight',
+              'min-w-0 flex-1 truncate font-mono text-label leading-tight',
               selected && 'font-semibold',
             )}
             style={{ color }}
           >
             {branch.name}
           </span>
+        </span>
+        <span className="mt-0.5 flex w-full items-center gap-1 overflow-hidden whitespace-nowrap text-micro leading-tight text-faint [&>span]:shrink-0">
           {checkout ? (
             <span
               className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border bg-[#8ee0c4]/10 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-[0.12em]"
@@ -1111,8 +1163,6 @@ function BranchNode({
               Local checkout
             </span>
           ) : null}
-        </span>
-        <span className="mt-0.5 flex max-w-[268px] flex-wrap items-center gap-1 text-micro leading-tight text-faint">
           <span className="font-mono">{branch.short}</span>
           {branch.protected ? <Lock className="size-2.5" aria-label="protected" /> : null}
           {branch.state === 'idle' ? <span>· no open PR</span> : null}
@@ -1170,7 +1220,7 @@ function PullMarker({
       onClick={onSelect}
       aria-label={`Pull request ${pull.number}: ${pull.pr.title}`}
       className={cn(
-        'absolute z-20 flex -translate-y-1/2 items-center gap-1 rounded-full border px-1.5 py-[2px] font-mono text-caption backdrop-blur-sm transition-all',
+        'absolute z-20 flex max-w-[240px] -translate-y-1/2 items-center gap-1 rounded-full border px-1.5 py-[2px] font-mono text-caption backdrop-blur-sm transition-all',
         motionActive && selected && 'selection-halo',
         muted ? 'opacity-40' : 'opacity-100',
         selected
@@ -1185,7 +1235,7 @@ function PullMarker({
       {showLabel ? (
         <>
           <span className="shrink-0">#{pull.number}</span>
-          <span className="shrink-0 text-faint">→ {pull.target.name}</span>
+          <span className="min-w-0 truncate text-faint">→ {pull.target.name}</span>
           {pull.pr.draft ? <span className="shrink-0 uppercase tracking-[0.08em] text-brand-2/80">draft</span> : null}
           {pull.external ? <span className="shrink-0 text-faint">fork</span> : null}
           {extra > 0 ? <span className="shrink-0 text-faint">+{extra}</span> : null}
@@ -1207,14 +1257,13 @@ function CheckoutMarker({
   showLabel: boolean
 }) {
   if (!showLabel) return null
-  const offset = checkout.side === -1 ? -34 : checkout.side === 1 ? 34 : 34
   const color = checkout.branch === null ? null : getBranchColor(checkout.branch, defaultBranch)
   return (
     <div
       className="pointer-events-none absolute z-30"
       style={{
         left: checkout.x,
-        top: checkout.y + offset,
+        top: checkout.y,
         transform: 'translate(-50%,0)',
       }}
     >

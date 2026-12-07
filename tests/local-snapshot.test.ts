@@ -142,7 +142,7 @@ test('a snapshot round-trips and keeps the local block', () => {
   const repo = localRepo()
   const parsed = parseSnapshotFile(JSON.stringify(snapshotFile(repo)))
 
-  expect(parsed.fullName).toBe('acme-labs/atlas')
+  expect(parsed.fullName).toBe('example-owner/example-repo')
   expect(parsed.pullRequests).toEqual([])
   expect(parsed.local?.worktrees).toHaveLength(2)
   expect(parsed.local?.dirtyFiles[0]?.path).toBe('src/strategy.rs')
@@ -169,7 +169,9 @@ test('parseSnapshotFile rejects files that are not local snapshots', () => {
     'newer scanner',
   )
   expect(() =>
-    parseSnapshotFile(JSON.stringify({ kind: 'topology-local-snapshot', version: 1, repo: { ...SAMPLE_REPO } })),
+    parseSnapshotFile(
+      JSON.stringify({ kind: 'topology-local-snapshot', version: 1, repo: { ...SAMPLE_REPO, local: undefined } }),
+    ),
   ).toThrow('no local worktree data')
 })
 

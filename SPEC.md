@@ -126,7 +126,7 @@ Tree rules:
 
 Sentences are generated from data in `describeRepo()`. Examples:
 
-- `acme-labs/atlas has 7 branches and 4 open pull requests.`
+- `example-owner/example-repo has 9 branches and 10 open pull requests.`
 - `main is the default branch, and it is protected.`
 - `The last push was 2 days ago.`
 - `2 branches have no open pull request.`
@@ -135,7 +135,7 @@ Sentences are generated from data in `describeRepo()`. Examples:
 
 | State | What the user sees |
 |---|---|
-| First visit | The full map with invented data, badge `Sample data`, line `Paste a link above to map a real repository` |
+| First visit | The full map with invented data, badge `Sample data`, a fictional `Local snapshot` badge, and line `Paste a link above to map a real repository` |
 | Loading | Header skeleton; input button reads `Mapping…` |
 | Success | Badge `Live from GitHub`, read time, real map |
 | Partial | Map plus `Some GitHub data did not answer.` |

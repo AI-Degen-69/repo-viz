@@ -204,6 +204,7 @@ export function App() {
                 key={sessionKey}
                 repo={repo}
                 live={result?.source === 'github'}
+                sample={result === null}
                 fetchedAt={result?.fetchedAt ?? null}
                 notice={result?.notice ?? null}
               />

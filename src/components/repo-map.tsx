@@ -38,11 +38,12 @@ const mapUrl = (repo: RepoModel) =>
 type RepoMapProps = {
   repo: RepoModel
   live: boolean
+  sample: boolean
   fetchedAt: string | null
   notice: string | null
 }
 
-export function RepoMap({ repo, live, fetchedAt, notice }: RepoMapProps) {
+export function RepoMap({ repo, live, sample, fetchedAt, notice }: RepoMapProps) {
   const local = repo.local
   // A snapshot can stand alone, or be merged into a live GitHub map. Only the
   // standalone case has no pull requests to show.
@@ -56,17 +57,28 @@ export function RepoMap({ repo, live, fetchedAt, notice }: RepoMapProps) {
           <div>
             <p className="text-label font-medium uppercase tracking-[0.22em] text-faint">The map</p>
             <h2 className="mt-2 text-h2 font-semibold tracking-[-0.03em] sm:text-h2-lg">
-              {localOnly ? 'Local repository map' : live ? 'Repository map' : 'Sample repository map'}
+              {localOnly
+                ? sample
+                  ? 'Sample local repository map'
+                  : 'Local repository map'
+                : live
+                  ? 'Repository map'
+                  : 'Sample repository map'}
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-body-sm text-faint">
-            <Badge variant={local ? 'warning' : live ? 'success' : 'muted'}>
-              {localOnly ? 'Local snapshot' : live ? 'Live from GitHub' : 'Sample data'}
+            <Badge variant={sample ? 'muted' : local ? 'warning' : live ? 'success' : 'muted'}>
+              {sample ? 'Sample data' : localOnly ? 'Local snapshot' : live ? 'Live from GitHub' : 'Sample data'}
             </Badge>
-            {local && !localOnly ? <Badge variant="warning">Local snapshot attached</Badge> : null}
+            {local && sample ? <Badge variant="warning">Local snapshot</Badge> : null}
+            {local && !localOnly && !sample ? <Badge variant="warning">Local snapshot attached</Badge> : null}
             <span>
               {localOnly
-                ? `Scanned ${timeAgo(local?.scannedAt ?? null)} · no pull requests`
+                ? `Scanned ${timeAgo(local?.scannedAt ?? null)} · ${
+                    repo.pullRequests.length > 0
+                      ? `${plural(repo.pullRequests.length, 'open pull request', 'open pull requests')} still on GitHub`
+                      : 'no pull requests'
+                  }`
                 : live
                   ? `Read ${timeAgo(fetchedAt)} · cached 5 minutes${local ? ' · local checkout merged in' : ''}`
                   : 'Paste a link above to map a real repository'}
@@ -81,9 +93,9 @@ export function RepoMap({ repo, live, fetchedAt, notice }: RepoMapProps) {
           </p>
         )}
 
-        <TopologyCanvas repo={repo} live={live} fetchedAt={fetchedAt} />
+        <TopologyCanvas repo={repo} live={live} sample={sample} fetchedAt={fetchedAt} />
 
-        <RepoHeader repo={repo} live={live} />
+        <RepoHeader repo={repo} live={live} sample={sample} />
 
         {repo.local && <LocalWorktrees repo={repo} />}
 
@@ -130,7 +142,7 @@ export function RepoMap({ repo, live, fetchedAt, notice }: RepoMapProps) {
   )
 }
 
-function RepoHeader({ repo, live }: { repo: RepoModel; live: boolean }) {
+function RepoHeader({ repo, live, sample }: { repo: RepoModel; live: boolean; sample: boolean }) {
   const local = repo.local
   const localOnly = Boolean(local) && !live
   const uncommitted = local ? local.worktrees.reduce((total, worktree) => total + worktree.dirty, 0) : 0
@@ -150,9 +162,10 @@ function RepoHeader({ repo, live }: { repo: RepoModel; live: boolean }) {
                 <span className="text-dim">{repo.owner}/</span>
                 {repo.name}
               </a>
+              {sample && <Badge variant="muted">Sample data</Badge>}
               {localOnly && <Badge variant="warning">Local snapshot</Badge>}
               {local && live && <Badge variant="warning">Local snapshot attached</Badge>}
-              {localOnly && <Badge variant="muted">No pull requests</Badge>}
+              {localOnly && repo.pullRequests.length === 0 && <Badge variant="muted">No pull requests</Badge>}
               {repo.isPrivate && <Badge variant="outline">Private</Badge>}
               {repo.archived && <Badge variant="outline">Archived</Badge>}
               {repo.fork && <Badge variant="outline">Fork</Badge>}
@@ -595,9 +608,9 @@ function LocalWorktrees({ repo }: { repo: RepoModel }) {
                   <span className="font-mono text-body font-medium">{shortPath(worktree.path)}</span>
                   {worktree.branch ? (
                     <Badge variant="muted">{worktree.branch}</Badge>
-                  ) : (
+                  ) : worktree.detached ? (
                     <Badge variant="outline">detached</Badge>
-                  )}
+                  ) : null}
                   {worktree.bare && <Badge variant="outline">bare</Badge>}
                   {worktree.locked && <Badge variant="outline">locked</Badge>}
                   {worktree.prunable && <Badge variant="destructive">prunable</Badge>}
