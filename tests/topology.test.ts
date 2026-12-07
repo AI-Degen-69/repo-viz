@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { TopologyCanvas } from '../src/components/topology-canvas'
 import { getBranchColor } from '../src/lib/branch-color'
 import { mergeLocalSnapshot, summarizeSnapshot, SnapshotError } from '../src/lib/local-snapshot'
-import { layoutTopology, REMOTE_HEAD_CARD_WIDTH } from '../src/lib/topology'
+import { COMMIT_NODE_RADIUS, layoutTopology, REMOTE_HEAD_CARD_WIDTH } from '../src/lib/topology'
 import { handleTopologyWheel } from '../src/lib/topology-wheel'
 import { shortSha, type RepoBranch, type RepoMergedPullRequest, type RepoModel } from '../src/lib/repo'
 
@@ -276,8 +276,13 @@ test('unknown fork points use independent gutter rows, not timeline coordinates'
   expect(unknownA?.unknownOriginX).toBeGreaterThan(layout.head.x + REMOTE_HEAD_CARD_WIDTH / 2)
   expect(unknownB?.unknownOriginX).toBe(unknownA?.unknownOriginX)
   expect(unknownA?.y).not.toBe(unknownB?.y)
-  expect(edgeA?.d).toBe(`M ${unknownA?.unknownOriginX} ${unknownA?.y} L ${unknownA?.headX} ${unknownA?.y}`)
-  expect(edgeB?.d).toBe(`M ${unknownB?.unknownOriginX} ${unknownB?.y} L ${unknownB?.headX} ${unknownB?.y}`)
+  // The line starts at the unknown marker's rim and stops at the branch rim.
+  expect(edgeA?.d).toBe(
+    `M ${Number(unknownA?.unknownOriginX) + 10} ${unknownA?.y} L ${Number(unknownA?.headX) - 7} ${unknownA?.y}`,
+  )
+  expect(edgeB?.d).toBe(
+    `M ${Number(unknownB?.unknownOriginX) + 10} ${unknownB?.y} L ${Number(unknownB?.headX) - 7} ${unknownB?.y}`,
+  )
   expect(edgeA?.dashed).toBe(true)
   expect(edgeB?.dashed).toBe(true)
   expect(layout.width).toBeGreaterThan((unknownA?.headX ?? 0) + 150)
@@ -352,6 +357,67 @@ test('labels reserve room to the right of the longest branch name', () => {
   expect(layout.width).toBeGreaterThan((node?.headX ?? 0) + 150)
 })
 
+// Geometry guard: a two-line label is 36px tall and a marker is 20px tall, so
+// their centres must stay 28px apart. This must hold for any repo: long names,
+// many branches, many pull requests, many merges.
+test('labels and markers never overlap whatever the repository contains', () => {
+  const names = Array.from({ length: 18 }, (_, index) => `branch-${index}-with-a-long-descriptive-name`)
+  const pulls = names.flatMap((name, index) =>
+    [0, 1, 2].map((slot) => ({
+      number: index * 3 + slot + 1,
+      title: `Pull ${index}-${slot}`,
+      author: 'ada',
+      avatarUrl: '',
+      head: `acme:${name}`,
+      base: 'main',
+      draft: false,
+      createdAt: daysAgo(4),
+      updatedAt: daysAgo(slot + 1),
+      url: `https://github.com/acme/atlas/pull/${index * 3 + slot + 1}`,
+      comments: 0,
+      labels: [],
+    })),
+  )
+  pulls.push({ ...pulls[0]!, number: 999, head: 'acme:branch-not-on-this-map' })
+
+  const layout = layoutTopology(
+    repo(
+      [branch('main', 'a'.repeat(40)), ...names.map((name, index) => branch(name, String(index).repeat(40), { pullRequests: pulls.slice(index * 3, index * 3 + 3).map((pull) => pull.number) }))],
+      {
+        pullRequests: pulls,
+        mergedPullRequests: [1, 2, 3, 4, 5].map((number) => mergedPull(number, 'a'.repeat(40))),
+      },
+    ),
+  )
+
+  const CENTRES = 30 // half a branch label plus half a marker pill
+  for (const pull of layout.pulls) {
+    for (const node of layout.branches) {
+      expect(Math.abs(pull.y - node.y) >= CENTRES).toBe(true)
+    }
+  }
+  for (const pull of layout.mergedPulls) {
+    const commit = layout.commits.find((item) => item.sha === pull.mergeCommitSha)
+    expect(commit).toBeDefined()
+    const centre = commit?.y ?? 0
+    // Above the commit the marker must clear the Remote HEAD card (46px up).
+    // Below it must clear the caption (27px down). Neither may cover the other.
+    const clearance = pull.y < centre ? pull.y - 12 - (centre - 46) : pull.y - 12 - (centre + 27)
+    expect(clearance).toBeGreaterThanOrEqual(0)
+  }
+  const footer = Math.max(
+    ...layout.pulls.map((pull) => pull.y + 10),
+    ...layout.mergedPulls.map((pull) => pull.y + 12),
+    ...layout.branches.map((node) => node.y + 18),
+    layout.spineY + 28,
+  )
+  for (const checkout of layout.checkouts.filter((item) => item.side === 0)) {
+    expect(checkout.y).toBeGreaterThan(footer)
+  }
+  expect(layout.mergedPulls).toHaveLength(2)
+  expect(layout.unplacedMergedPulls).toBe(3)
+})
+
 test('anchors Remote HEAD to the latest default-branch commit', () => {
   const layout = layoutTopology(repo([branch('main', 'a'.repeat(20))]))
   const headCommit = layout.commits.find((commit) => commit.isHead)
@@ -371,7 +437,7 @@ test('moves a branch out of the Remote HEAD card area', () => {
   expect(nearHead?.y).toBeGreaterThan(layout.spineY)
 })
 
-test('places external pull-request markers beyond the Remote HEAD card', () => {
+test('places external pull-request markers clear of the card and the branch lanes', () => {
   const layout = layoutTopology(
     repo([branch('main', 'a'.repeat(20))], {
       pullRequests: [
@@ -396,6 +462,7 @@ test('places external pull-request markers beyond the Remote HEAD card', () => {
 
   expect(externalPull).toBeDefined()
   expect(externalPull?.x).toBe(layout.head.x + 140)
+  expect(externalPull?.y).toBeGreaterThan(layout.spineY)
   expect(externalPull?.target.x).toBe(layout.head.x)
 })
 
@@ -654,7 +721,98 @@ test('renders topology motion as enabled by default', () => {
   expect(markup).toContain('Ctrl + scroll to zoom')
 })
 
-test('keeps idle flow motion to one marker and draws static direction cues for other paths', () => {
+test('direction arrows sit at quartiles and never under a node', () => {
+  const featured = repo(
+    [branch('main', 'a'.repeat(40)), branch('feature/exact', 'b'.repeat(40), { pullRequests: [7] })],
+    {
+      pullRequests: [
+        {
+          number: 7,
+          title: 'Open change',
+          author: 'ada',
+          avatarUrl: '',
+          head: 'acme:feature/exact',
+          base: 'main',
+          draft: false,
+          createdAt: daysAgo(2),
+          updatedAt: daysAgo(1),
+          url: 'https://github.com/acme/atlas/pull/7',
+          comments: 0,
+          labels: [],
+        },
+      ],
+      mergedPullRequests: [mergedPull(41, 'a'.repeat(40))],
+    },
+  )
+  const layout = layoutTopology(featured)
+  // The spine stops at the newest commit's rim, not at its centre.
+  const span = layout.endX - COMMIT_NODE_RADIUS - layout.startX
+
+  expect(layout.spineArrows.map((arrow) => Math.round(arrow.x))).toEqual(
+    [0.25, 0.5, 0.75].map((fraction) => Math.round(layout.startX + span * fraction)),
+  )
+  expect(layout.spineArrows.every((arrow) => arrow.y === layout.spineY)).toBe(true)
+
+  for (const edge of [...layout.branchEdges, ...layout.pullEdges]) {
+    // A cue is dropped only when the short line gives it no room.
+    expect(edge.arrows.length).toBeGreaterThan(0)
+    expect(edge.arrows.length).toBeLessThanOrEqual(3)
+    for (const arrow of edge.arrows) expect(Number.isFinite(arrow.angle)).toBe(true)
+  }
+  for (const edge of layout.mergedPullEdges) {
+    // A merged marker sits right under its commit caption, so its 44px leader
+    // may have no clear room at all.
+    expect(edge.arrows.length).toBeLessThanOrEqual(3)
+  }
+  const nodeCenters = [
+    ...layout.commits.map((commit) => ({ x: commit.x, y: commit.y })),
+    ...layout.branches.map((branch) => ({ x: branch.headX, y: branch.y })),
+    ...layout.branches
+      .filter((branch) => branch.unknownOriginX !== null)
+      .map((branch) => ({ x: branch.unknownOriginX as number, y: branch.y })),
+  ]
+  const textBoxes = [
+    ...layout.commits.map((commit) => ({
+      x1: commit.x - 66,
+      x2: commit.x + 66,
+      y1: commit.y + 13,
+      y2: commit.y + 27,
+    })),
+    ...layout.branches.map((branch) => ({
+      x1: branch.headX + 14,
+      x2: branch.headX + 282,
+      y1: branch.y - 18,
+      y2: branch.y + 18,
+    })),
+  ]
+  for (const arrow of [
+    ...layout.spineArrows,
+    ...layout.branchEdges.flatMap((edge) => edge.arrows),
+    ...layout.pullEdges.flatMap((edge) => edge.arrows),
+    ...layout.mergedPullEdges.flatMap((edge) => edge.arrows),
+  ]) {
+    for (const node of nodeCenters) {
+      expect(Math.hypot(arrow.x - node.x, arrow.y - node.y)).toBeGreaterThanOrEqual(15)
+    }
+    for (const box of textBoxes) {
+      const inside = (x: number, y: number) => x > box.x1 - 6 && x < box.x2 + 6 && y > box.y1 - 6 && y < box.y2 + 6
+      expect(inside(arrow.x, arrow.y)).toBe(false)
+    }
+  }
+  for (const edge of layout.branchEdges) {
+    const node = layout.branches.find((branch) => branch.name === edge.branch)!
+    for (const arrow of edge.arrows) {
+      expect(Math.hypot(arrow.x - node.headX, arrow.y - node.y)).toBeGreaterThan(10)
+    }
+  }
+
+  const markup = renderToStaticMarkup(
+    createElement(TopologyCanvas, { repo: featured, live: false, fetchedAt: null }),
+  )
+  expect(markup).not.toContain('marker-end')
+})
+
+test('every line carries its own looping direction arrows while motion is on', () => {
   const featured = repo(
     [
       branch('main', 'a'.repeat(40)),
@@ -684,23 +842,20 @@ test('keeps idle flow motion to one marker and draws static direction cues for o
   const markup = renderToStaticMarkup(
     createElement(TopologyCanvas, { repo: featured, live: false, fetchedAt: null }),
   )
-  const pathFor = (flow: string) =>
-    markup.match(new RegExp(`<(?:path|line)\\b(?=[^>]*data-flow="${flow}")[^>]*>`))?.[0]
+  const flows = [...markup.matchAll(/data-flow="([^"]+)"/g)].map((match) => match[1]!)
 
-  expect(pathFor('timeline')).not.toContain('flow-line')
-  expect(pathFor('branch:feature/exact')).not.toContain('flow-line')
-  expect(pathFor('branch:feature/approx')).not.toContain('flow-line')
-  expect(pathFor('open-pull:7')).not.toContain('flow-line')
-  expect(pathFor('merged-pull:41')).not.toContain('flow-line')
-  expect(markup).toContain('data-flow-marker="timeline"')
-  expect(markup).not.toContain('data-flow-marker="branch:feature/exact"')
-  expect(markup).not.toContain('data-flow-marker="branch:feature/approx"')
-  expect(markup).not.toContain('data-flow-marker="open-pull:7"')
-  expect(markup).not.toContain('data-flow-marker="merged-pull:41"')
-  expect(markup.match(/<animateMotion\b/g)).toHaveLength(1)
-  expect(markup).toContain('repeatCount="1"')
+  expect(flows).toContain('timeline')
+  expect(flows).toContain('branch:feature/exact')
+  expect(flows).toContain('open-pull:7')
+  expect(flows).toContain('merged-pull:41')
+
+  // Every drawn line gets its own travelling arrowheads, and they never stop.
+  for (const flow of flows) expect(markup).toContain(`data-flow-arrow="${flow}"`)
+  expect(markup).toContain('repeatCount="indefinite"')
+  expect(markup).not.toContain('repeatCount="1"')
+  expect(markup).not.toContain('data-flow-marker')
   expect(markup).toContain('Merged PR #41')
-  expect(markup).toContain('Recent merged PRs without a visible merge commit are not drawn.')
+  expect(markup).toContain('Merged PRs without room on the map are not drawn.')
 
   const fullyPlacedMarkup = renderToStaticMarkup(
     createElement(TopologyCanvas, {
