@@ -390,7 +390,7 @@ test('labels and markers never overlap whatever the repository contains', () => 
     ),
   )
 
-  const CENTRES = 28
+  const CENTRES = 30 // half a branch label plus half a marker pill
   for (const pull of layout.pulls) {
     for (const node of layout.branches) {
       expect(Math.abs(pull.y - node.y) >= CENTRES).toBe(true)
@@ -399,7 +399,11 @@ test('labels and markers never overlap whatever the repository contains', () => 
   for (const pull of layout.mergedPulls) {
     const commit = layout.commits.find((item) => item.sha === pull.mergeCommitSha)
     expect(commit).toBeDefined()
-    expect(Math.abs(pull.y - (commit?.y ?? 0)) >= 38).toBe(true)
+    const centre = commit?.y ?? 0
+    // Above the commit the marker must clear the Remote HEAD card (46px up).
+    // Below it must clear the caption (27px down). Neither may cover the other.
+    const clearance = pull.y < centre ? pull.y - 12 - (centre - 46) : pull.y - 12 - (centre + 27)
+    expect(clearance).toBeGreaterThanOrEqual(0)
   }
   const footer = Math.max(
     ...layout.pulls.map((pull) => pull.y + 10),

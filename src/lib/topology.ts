@@ -175,16 +175,18 @@ const MAX_PULL_MARKERS = 2
 // two-line block and pull markers hang outward from it, so the lane gap is
 // derived from their sizes instead of hand-tuned. Labels can then never touch
 // the next lane's labels or markers, whatever names a repository has.
-const LABEL_HEIGHT = 36
-const PULL_MARKER_HEIGHT = 20
+export const LABEL_HEIGHT = 36
+// The pill is 18px of line box plus 4px padding and a 2px border.
+const PULL_MARKER_HEIGHT = 24
 const PULL_MARKER_OFFSET = LABEL_HEIGHT / 2 + PULL_MARKER_HEIGHT / 2 + 8 // first marker clears the label
 const PULL_MARKER_STEP = PULL_MARKER_HEIGHT + 6
 const PULL_MARKER_ROOM = 240
 const LANE_GAP =
   PULL_MARKER_OFFSET + (MAX_PULL_MARKERS - 1) * PULL_MARKER_STEP + PULL_MARKER_HEIGHT / 2 + LABEL_HEIGHT / 2 + 8
-// Merged markers clear the commit caption that hangs below the spine label,
-// and stay above the first branch lane. Two per commit is all that fits.
-const MERGED_PULL_OFFSET = LABEL_HEIGHT + 8
+// A merged marker above the commit clears the Remote HEAD card, which ends
+// 46px above the spine. Below the commit it clears the caption instead.
+const MERGED_PULL_UP_OFFSET = 32
+const MERGED_PULL_DOWN_OFFSET = 44
 const MERGED_PULL_STEP = PULL_MARKER_HEIGHT + 4
 const MERGED_PULLS_PER_COMMIT = 2
 const EXTERNAL_PULL_OFFSET =
@@ -350,7 +352,7 @@ function arrowsAlong(points: EdgePoint[], avoid: EdgePoint[] = [], boxes: Topolo
 // A branch's label is a fixed-width, fixed-height block to the right of its
 // head. Reserving its full width keeps every label inside the canvas instead
 // of clipping, whatever the repository calls its branches.
-const LABEL_WIDTH = 268
+export const LABEL_WIDTH = 268
 
 type BranchPlacement = {
   branch: RepoModel['branches'][number]
@@ -494,9 +496,13 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
       continue
     }
     mergeSlots.set(mergeCommit.sha, slot + 1)
-    // Downward only: the Remote HEAD card sits above the spine and would cover
-    // any marker placed upward on the head commit.
-    const y = mergeCommit.y + MERGED_PULL_OFFSET + slot * MERGED_PULL_STEP
+    // The first marker sits above the commit, where nothing blocks it. The
+    // second sits below the commit caption. Above the head commit the Remote
+    // HEAD card ends 46px above the spine, so the upward offset stays under it.
+    const above = slot % 2 === 0
+    const base = above ? MERGED_PULL_UP_OFFSET : MERGED_PULL_DOWN_OFFSET
+    const offset = base + Math.floor(slot / 2) * MERGED_PULL_STEP
+    const y = mergeCommit.y + (above ? -offset : offset)
     const x = mergeCommit.x
     mergedPulls.push({
       id: `merged-pull:${pr.number}`,
@@ -506,21 +512,19 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
       y,
       mergeCommitSha: pr.mergeCommitSha,
     })
+    const markerRim = { x, y: y + (above ? PULL_MARKER_HEIGHT / 2 : -PULL_MARKER_HEIGHT / 2) }
+    const commitRim = {
+      x: mergeCommit.x,
+      y: mergeCommit.y + (above ? -COMMIT_NODE_RADIUS : COMMIT_NODE_RADIUS),
+    }
     mergedPullEdges.push({
       id: `merged-pull-target:${pr.number}`,
-      // The leader starts at the marker's top edge and stops at the commit rim,
-      // so no arrow hides under either.
-      d: `M ${x} ${y - PULL_MARKER_HEIGHT / 2} L ${mergeCommit.x} ${mergeCommit.y + COMMIT_NODE_RADIUS}`,
+      // The leader starts at the marker's near edge and stops at the commit rim,
+      // so it never crosses the caption and no arrow hides under either.
+      d: `M ${markerRim.x} ${markerRim.y} L ${commitRim.x} ${commitRim.y}`,
       dashed: false,
       number: pr.number,
-      arrows: arrowsAlong(
-        [
-          { x, y: y - PULL_MARKER_HEIGHT / 2 },
-          { x: mergeCommit.x, y: mergeCommit.y + COMMIT_NODE_RADIUS },
-        ],
-        commits,
-        commitCaptionBoxes,
-      ),
+      arrows: arrowsAlong([markerRim, commitRim], commits, commitCaptionBoxes),
     })
   }
 
@@ -592,6 +596,20 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     return { x: endX, y: spineY, name: pr.base || 'unknown branch', known: false }
   }
 
+  // A PR whose head branch is not in this repository at all (a fork) has no
+  // branch to attach to. It hangs off its target on the spine, below every
+  // branch lane. Its leader runs down past the lanes, so the lane sits to the
+  // right of the labels those lanes hang to the right of their heads.
+  const attached = new Set(branches.flatMap((branch) => branch.prNumbers))
+  const externalPulls = repo.pullRequests
+    .filter((pull) => !attached.has(pull.number) && !knownBranchNames.has(normalizeHead(pull.head)))
+    .slice(0, 3)
+  const lowerLabelRight = Math.max(
+    headX,
+    ...branches.filter((branch) => branch.side === 1).map((branch) => branch.headX + 14 + LABEL_WIDTH),
+  )
+  const externalX = Math.max(headX + REMOTE_HEAD_CARD_RIGHT_ROOM, lowerLabelRight + 14)
+
   for (const branch of branches) {
     const branchPulls = branch.prNumbers
       .map((number) => pullsByNumber.get(number)!)
@@ -620,7 +638,6 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
         d: pullPath(x, y, target.x, target.y, BRANCH_NODE_RADIUS),
         dashed: true,
         number: pr.number,
-        // The marker pill is a node too: no arrow may sit on it.
         arrows: arrowsAlong(
           curvePoints(pullCurve(x, y, target.x, target.y, BRANCH_NODE_RADIUS)),
           [...nodeCenters, { x, y }],
@@ -630,15 +647,6 @@ export function layoutTopology(repo: RepoModel, options: TopologyOptions = {}): 
     })
   }
 
-  // A PR whose head branch is not in this repository at all (a fork) has no
-  // branch to attach to. It hangs off its target on the spine, in its own lane
-  // beyond every branch lane so it can never touch a branch label.
-  const attached = new Set(branches.flatMap((branch) => branch.prNumbers))
-  const externalPulls = repo.pullRequests
-    .filter((pull) => !attached.has(pull.number) && !knownBranchNames.has(normalizeHead(pull.head)))
-    .slice(0, 3)
-
-  const externalX = headX + REMOTE_HEAD_CARD_RIGHT_ROOM
   externalPulls.forEach((pr, slot) => {
     const x = externalX
     const y = spineY + room + EXTERNAL_PULL_OFFSET + slot * EXTERNAL_PULL_STEP

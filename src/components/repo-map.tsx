@@ -100,9 +100,9 @@ export function RepoMap({ repo, live, sample, fetchedAt, notice }: RepoMapProps)
 
         <TopologyCanvas repo={repo} live={live} sample={sample} fetchedAt={fetchedAt} />
 
-        <RepoHeader repo={repo} live={live} />
+        <RepoHeader repo={repo} live={live} sample={sample} />
 
-        {repo.local && <LocalWorktrees repo={repo} />}
+        {repo.local && <LocalWorktrees repo={repo} sample={sample} />}
 
         <div className="mt-4">
           <NarrativeCard repo={repo} />
@@ -147,7 +147,7 @@ export function RepoMap({ repo, live, sample, fetchedAt, notice }: RepoMapProps)
   )
 }
 
-function RepoHeader({ repo, live }: { repo: RepoModel; live: boolean }) {
+function RepoHeader({ repo, live, sample }: { repo: RepoModel; live: boolean; sample: boolean }) {
   const local = repo.local
   const localOnly = Boolean(local) && !live
   const uncommitted = local ? local.worktrees.reduce((total, worktree) => total + worktree.dirty, 0) : 0
@@ -167,6 +167,7 @@ function RepoHeader({ repo, live }: { repo: RepoModel; live: boolean }) {
                 <span className="text-dim">{repo.owner}/</span>
                 {repo.name}
               </a>
+              {sample && <Badge variant="muted">Sample data</Badge>}
               {localOnly && <Badge variant="warning">Local snapshot</Badge>}
               {local && live && <Badge variant="warning">Local snapshot attached</Badge>}
               {localOnly && repo.pullRequests.length === 0 && <Badge variant="muted">No pull requests</Badge>}
@@ -191,7 +192,9 @@ function RepoHeader({ repo, live }: { repo: RepoModel; live: boolean }) {
                   <Stat icon={<AlertTriangle className="size-3.5" />}>
                     {plural(uncommitted, 'uncommitted file', 'uncommitted files')}
                   </Stat>
-                  <Stat icon={<Clock className="size-3.5" />}>scanned {timeAgo(local.scannedAt)}</Stat>
+                  <Stat icon={<Clock className="size-3.5" />}>
+                    {sample ? 'sample snapshot' : `scanned ${timeAgo(local.scannedAt)}`}
+                  </Stat>
                 </>
               ) : (
                 <>
@@ -584,8 +587,9 @@ export function RepoMapSkeleton() {
 }
 
 // Only a local snapshot carries worktrees, so this card never appears for a
-// GitHub map. Every fact here comes from git on the machine that ran the scan.
-function LocalWorktrees({ repo }: { repo: RepoModel }) {
+// GitHub map. In a real snapshot every fact comes from git on the machine that
+// ran the scan; the sample uses invented data and says so.
+function LocalWorktrees({ repo, sample }: { repo: RepoModel; sample: boolean }) {
   const local = repo.local
   if (!local) return null
 
@@ -655,7 +659,9 @@ function LocalWorktrees({ repo }: { repo: RepoModel }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-3 text-label text-faint">
           <span>{plural(local.stashes, 'stash', 'stashes')}</span>
           <span>{local.upstream ? `upstream ${local.upstream}` : 'no upstream on the current branch'}</span>
-          <span className="ml-auto">Scanned {timeAgo(local.scannedAt)} · nothing uploaded</span>
+          <span className="ml-auto">
+            {sample ? 'Sample snapshot' : `Scanned ${timeAgo(local.scannedAt)}`} · nothing uploaded
+          </span>
         </div>
       </CardContent>
     </Card>

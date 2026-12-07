@@ -72,8 +72,12 @@ type MotionPreference = { enabled: boolean; storageWarning: boolean }
 function readMotionPreference(): MotionPreference {
   if (typeof window === 'undefined') return { enabled: true, storageWarning: false }
   try {
+    const stored = window.localStorage.getItem(MOTION_STORAGE_KEY)
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    // An explicit choice wins over the system preference; with no choice, the
+    // system preference decides.
     return {
-      enabled: window.localStorage.getItem(MOTION_STORAGE_KEY) !== 'off',
+      enabled: stored === null ? !reduced : stored !== 'off',
       storageWarning: false,
     }
   } catch {
