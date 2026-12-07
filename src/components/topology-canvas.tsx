@@ -407,7 +407,15 @@ export function TopologyCanvas({ repo, live, sample = false, fetchedAt }: Topolo
   })
 
   const localOnly = Boolean(repo.local) && !live
-  const sourceLabel = sample ? 'Sample data' : localOnly ? 'Local snapshot' : live ? 'Live from GitHub' : 'Sample data'
+  let sourceLabel = 'Sample data'
+  let sourceVariant: 'muted' | 'warning' | 'success' = 'muted'
+  if (!sample && localOnly) {
+    sourceLabel = 'Local snapshot'
+    sourceVariant = 'warning'
+  } else if (!sample && live) {
+    sourceLabel = 'Live from GitHub'
+    sourceVariant = 'success'
+  }
   const identity = repo.local?.root ?? `github.com/${repo.fullName}`
 
   return (
@@ -428,8 +436,7 @@ export function TopologyCanvas({ repo, live, sample = false, fetchedAt }: Topolo
           ) : (
             <span className="truncate font-mono text-body-sm text-dim">{identity}</span>
           )}
-          <Badge variant={sample ? 'muted' : localOnly ? 'warning' : live ? 'success' : 'muted'}>{sourceLabel}</Badge>
-          {sample && repo.local ? <Badge variant="warning">Local snapshot</Badge> : null}
+          <Badge variant={sourceVariant}>{sourceLabel}</Badge>
           <span className="text-label text-faint">
             {counted(layout.counts.branches, repo.truncated?.branches, 'branch', 'branches')} ·{' '}
             {counted(layout.counts.pulls, repo.truncated?.pullRequests, 'open PR', 'open PRs')}
