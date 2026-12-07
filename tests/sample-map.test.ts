@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 
+import { RepoMap } from '../src/components/repo-map'
 import { describeRepo, SAMPLE_REPO } from '../src/lib/repo'
 import { COMMIT_NODE_RADIUS, layoutTopology } from '../src/lib/topology'
 
@@ -61,4 +64,17 @@ test('the page-load sample covers every map state', () => {
   expect(worktrees.some((worktree) => worktree.locked)).toBe(true)
   expect(worktrees.some((worktree) => worktree.prunable)).toBe(true)
   expect(describeRepo(SAMPLE_REPO).sentences.join(' ')).toContain('local worktrees')
+})
+
+// The first visit is the product's invitation, not a report on the visitor's
+// machine. The sample may label itself local, but it must keep the invite line.
+test('the sample map keeps the paste-a-link invite instead of a scanned line', () => {
+  const markup = renderToStaticMarkup(
+    createElement(RepoMap, { repo: SAMPLE_REPO, live: false, sample: true, fetchedAt: null, notice: null }),
+  )
+
+  expect(markup).toContain('Sample local repository map')
+  expect(markup).toContain('Paste a link above to map a real repository')
+  // The old sample phrased itself as a completed scan of the visitor's machine.
+  expect(markup).not.toContain('10 open pull requests still on GitHub')
 })
